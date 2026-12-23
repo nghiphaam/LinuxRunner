@@ -74,7 +74,7 @@ struct SetupWizardView: View {
             Section { Button("Continue") { stepRaw = SetupStep.distribution.rawValue } }
         case .distribution:
             Section(footer: Text("Debian is recommended. Arch Linux ARM is a rolling release with pacman and experimental X11/Wayland desktops. Fedora offers experimental DNF userspace with a lightweight X11 desktop. Ubuntu Base uses APT; Pop!_OS and Zorin OS build on it, and Void Linux is an independent, very light rolling release. Kali Linux is the official Kali userspace with its Xfce desktop and optional standard tools; kernel-level features such as monitor-mode Wi-Fi, raw packet capture and kernel modules are not available on iOS. Alpine is small and mainly for the terminal. SteamOS ARM64 is experimental: it is installed from Valve's SteamFrame recovery image (not official SteamOS support; Steam games are not supported). Desktop compatibility varies.")) {
-                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.version) (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
+                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.resolute.version) LTS (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
             }
             let installed = manager.environments.filter { ($0.distributionID ?? "alpine") == distribution }
             if !installed.isEmpty {
@@ -106,7 +106,7 @@ struct SetupWizardView: View {
         let manifest = try? DebianManifest.load()
         let steamManifest = try? SteamOSManifest.load()
         let alpineBytes = Int64((try? Bundle.main.url(forResource: "root", withExtension: "tar.gz")?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        let download = distribution == "debian" ? (manifest?.downloadBytes ?? 0) : distribution == "fedora" ? FedoraImage.bytes : distribution == "kali" ? KaliImage.bytes : ["ubuntu", "pop", "zorin"].contains(distribution) ? UbuntuImage.bytes : distribution == "void" ? VoidImage.bytes : distribution == "nixos" ? ImageDistribution.nixos.bytes : distribution == "manjaro" ? ImageDistribution.manjaro.bytes : distribution == "opensuse" ? 41_000_000 : distribution == "gentoo" ? 247_000_000 : 0
+        let download = distribution == "debian" ? (manifest?.downloadBytes ?? 0) : distribution == "fedora" ? FedoraImage.bytes : distribution == "kali" ? KaliImage.bytes : ["ubuntu", "pop", "zorin"].contains(distribution) ? UbuntuImage.base(for: UbuntuFlavor(rawValue: distribution)).bytes : distribution == "void" ? VoidImage.bytes : distribution == "nixos" ? ImageDistribution.nixos.bytes : distribution == "manjaro" ? ImageDistribution.manjaro.bytes : distribution == "opensuse" ? 41_000_000 : distribution == "gentoo" ? 247_000_000 : 0
         let installed = distribution == "debian" ? (manifest?.installedBytes ?? 0) : alpineBytes * 3
         Section("Storage") {
             row("Download", distribution == "steamos" ? (steamManifest.flatMap { SteamOSInstaller.downloadedImage($0) } != nil ? "Already downloaded" : ByteCountFormatter.string(fromByteCount: steamManifest?.source?.bytes ?? 0, countStyle: .file) + " from Valve") : distribution == "arch" ? "Calculated from the signed package selection" : ["debian", "fedora", "kali", "ubuntu", "pop", "zorin", "void", "nixos", "manjaro", "opensuse", "gentoo"].contains(distribution) ? ByteCountFormatter.string(fromByteCount: download, countStyle: .file) : "None (included in the app)")
@@ -143,7 +143,7 @@ struct SetupWizardView: View {
                 if ubuntu.running { Text(ubuntu.message); ProgressView(value: ubuntu.fraction); Button("Cancel", role: .destructive) { ubuntu.cancel() } }
                 else { Button("Install \(flavor?.name ?? "Ubuntu")") { startInstall() }.disabled(free < Int64(2_000_000_000)) }
                 if let failure = ubuntu.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text(flavor.map { "\($0.name) \($0.version) is Ubuntu 24.04 with \($0.vendor) on top. LinuxRunner installs Canonical's official Ubuntu Base ARM64 (verified against its signed checksum), then adds \($0.vendor) (verified with its signing key) during desktop setup." } ?? "Official Ubuntu Base ARM64, verified against Canonical's signed checksum.") }
+            } footer: { Text(flavor.map { "\($0.name) \($0.version) is Ubuntu 24.04 with \($0.vendor) on top. LinuxRunner installs Canonical's official Ubuntu Base ARM64 (verified against its signed checksum), then adds \($0.vendor) (verified with its signing key) during desktop setup." } ?? "Official Ubuntu \(UbuntuImage.resolute.version) LTS Base ARM64, verified against Canonical's signed checksum. GNOME, Xfce, MATE, Cinnamon and Budgie can be added in a later step.") }
         } else if distribution == "void" {
             Section {
                 if voidInstaller.running { Text(voidInstaller.message); ProgressView(value: voidInstaller.fraction); Button("Cancel", role: .destructive) { voidInstaller.cancel() } }
@@ -431,10 +431,10 @@ enum DesktopCatalog {
         DesktopOption(id: "i3", title: "i3", detail: "An X11 tiling window manager. Super+Enter opens a terminal; Super+D opens the application launcher.", experimental: true, lightweight: true),
         LRRuntimeBridge.activeFlavor() == "zorin"
             ? DesktopOption(id: "gnome", title: "Zorin Desktop", detail: "Zorin OS's own desktop: GNOME Shell with the Zorin menu, taskbar, desktop icons, tiling and Zorin themes. Requires a regular user and substantial memory.", experimental: true, lightweight: false)
-            : DesktopOption(id: "gnome", title: "Ubuntu GNOME", detail: "Ubuntu's GNOME Shell, dock, Yaru theme and wallpapers. Requires a regular user and substantial memory.", experimental: true, lightweight: false),
+            : DesktopOption(id: "gnome", title: "Ubuntu GNOME", detail: "Ubuntu's GNOME Shell on Wayland, with its dock, Yaru theme and wallpapers. Requires a regular user and substantial memory.", experimental: true, lightweight: false),
         DesktopOption(id: "wayfire", title: "Wayfire", detail: "A Wayland compositor with a panel and dock, running in the X display.", experimental: false, lightweight: false),
         DesktopOption(id: "enlightenment", title: "Enlightenment", detail: "A distinctive desktop with its own compositor; large download.", experimental: false, lightweight: false),
-        DesktopOption(id: "plasma", title: "KDE Plasma", detail: "The full KDE desktop. Heaviest option: slowest start and highest memory use.", experimental: true, lightweight: false),
+        DesktopOption(id: "plasma", title: "KDE Plasma", detail: "The full KDE desktop on Wayland, with Dolphin, Konsole and System Settings. Needs a regular user and the most memory.", experimental: true, lightweight: false),
         DesktopOption(id: "hyprland", title: "Hyprland", detail: "A tiling Wayland compositor with Waybar, for keyboard-driven use.", experimental: true, lightweight: false),
         DesktopOption(id: "mate", title: "MATE", detail: "A classic, traditional desktop (the continuation of GNOME 2): panel, menus and the Caja file manager. Light and familiar.", experimental: true, lightweight: true),
         DesktopOption(id: "cinnamon", title: "Cinnamon", detail: "Linux Mint's desktop: a Windows-like taskbar and menu. Composites on the GPU when Metal GPU is active.", experimental: true, lightweight: false),
@@ -461,7 +461,7 @@ enum DesktopCatalog {
     /// not offered, so nobody downloads a desktop that will not start.
     static let verified: [String: [String]] = [
         "debian": ["linuxrunner", "xfce", "lxqt", "i3", "wayfire", "plasma", "mate", "cinnamon", "budgie"],
-        "ubuntu": ["linuxrunner", "gnome", "xfce", "mate", "cinnamon", "budgie"],
+        "ubuntu": ["linuxrunner", "gnome", "plasma", "xfce", "mate", "cinnamon", "budgie"],   // 26.04: GNOME, Plasma and Budgie are Wayland sessions (wayland-native.sh)
         "zorin": ["linuxrunner", "gnome"],
         "pop": ["linuxrunner", "xfce", "cosmic"],
         "kali": ["linuxrunner", "xfce"],
@@ -482,9 +482,10 @@ enum DesktopCatalog {
     static func unavailableReason(_ id: String, _ d: String) -> String? {
         if id == "i3" && LRRuntimeBridge.activeEnvironmentIsSteamOS() { return "i3 installation is not available for this environment." }
         let key = catalogKey(d)
+        if id == "plasma" && key == "ubuntu" && LRRuntimeBridge.activeUbuntuVersion()?.hasPrefix("24.04") == true { return "KDE Plasma needs Ubuntu 26.04. Upgrade under Distributions first." }
         if verified[key]?.contains(id) == true { return nil }
         switch (id, key) {
-        case ("gnome", _): return "Ubuntu GNOME and Zorin Desktop are offered on Ubuntu and Zorin OS."
+        case ("gnome", _): return "Ubuntu and Zorin OS offer a GNOME desktop."
         case ("cosmic", _): return "COSMIC is Pop!_OS's desktop; it is offered on Pop!_OS."
         case ("hyprland", _): return "Hyprland needs Arch Linux ARM, which packages it for this setup."
         case ("enlightenment", "debian"): return "Debian's Enlightenment session stops at its splash screen in LinuxRunner."

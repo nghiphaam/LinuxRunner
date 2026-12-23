@@ -255,8 +255,7 @@ struct AppStoreView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 44, height: 44).overlay(Image(systemName: "bag.fill").foregroundColor(.white).font(.title3))
+                LRIconTile(symbol: "bag", size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(environment?.name ?? "Linux").font(.headline)
                     Text("\(model.packageManager) · \(environment?.distribution ?? "") repositories").font(.caption).foregroundColor(.secondary)
@@ -390,7 +389,7 @@ struct StoreIcon: View {
     var size: CGFloat = 44
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(image == nil ? AnyShapeStyle(LinearGradient(colors: [tint.opacity(0.9), tint], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(Color(.secondarySystemBackground)))
+            .fill(image == nil ? AnyShapeStyle(tint) : AnyShapeStyle(Color(.secondarySystemBackground)))
             .frame(width: size, height: size)
             .overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFit().padding(size * 0.14) }

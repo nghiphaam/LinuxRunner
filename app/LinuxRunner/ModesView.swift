@@ -14,7 +14,6 @@ struct LRMode: Identifiable {
     let title: String
     let tagline: String
     let symbol: String
-    let colors: [Color]
     let installMode: String     // desktop-profile.sh verb
 }
 
@@ -38,38 +37,38 @@ struct ModesView: View {
 
     static let modes: [LRMode] = [
         LRMode(id: "agent", title: "Agent Mode", tagline: "AI coding agents in your Linux terminal",
-               symbol: "sparkles", colors: [Color(red: 0.85, green: 0.45, blue: 0.25), .pink], installMode: "mode-agent"),
+               symbol: "sparkles", installMode: "mode-agent"),
         LRMode(id: "rdp", title: "RDP Mode", tagline: "Use this desktop from a PC or Mac",
-               symbol: "display.2", colors: [.blue, .indigo], installMode: "mode-rdp"),
+               symbol: "display.2", installMode: "mode-rdp"),
         LRMode(id: "ssh", title: "SSH Mode", tagline: "Terminal, VS Code Remote and file transfer",
-               symbol: "terminal.fill", colors: [.green, .teal], installMode: "mode-ssh"),
+               symbol: "terminal.fill", installMode: "mode-ssh"),
         LRMode(id: "liftoff", title: "Liftoff", tagline: "Build web apps and preview them in Safari",
-               symbol: "paperplane.fill", colors: [.purple, .orange], installMode: "mode-liftoff"),
+               symbol: "paperplane.fill", installMode: "mode-liftoff"),
         LRMode(id: "pocket", title: "Pocket Cloud", tagline: "Your iPhone as a Wi-Fi file server",
-               symbol: "externaldrive.fill.badge.wifi", colors: [.cyan, .blue], installMode: "mode-pocket"),
+               symbol: "externaldrive.fill.badge.wifi", installMode: "mode-pocket"),
         LRMode(id: "tailscale", title: "Tailscale", tagline: "Reach your modes from anywhere, privately",
-               symbol: "point.3.connected.trianglepath.dotted", colors: [Color(red: 0.25, green: 0.25, blue: 0.3), Color(red: 0.45, green: 0.45, blue: 0.55)], installMode: "mode-tailscale"),
+               symbol: "point.3.connected.trianglepath.dotted", installMode: "mode-tailscale"),
         LRMode(id: "arcadia", title: "Arcadia", tagline: "A retro game lab with RetroArch",
-               symbol: "gamecontroller.fill", colors: [.pink, .purple], installMode: "mode-arcadia"),
+               symbol: "gamecontroller.fill", installMode: "mode-arcadia"),
     ]
 
     /// Self-hosted servers (Settings › Modes › Self-Hosting): real upstream
     /// builds, run as the Linux user, each on its own port.
     static let services: [LRMode] = [
         LRMode(id: "jellyfin", title: "Jellyfin", tagline: "Stream your films, shows and music",
-               symbol: "play.tv.fill", colors: [Color(red: 0.45, green: 0.3, blue: 0.85), Color(red: 0.0, green: 0.6, blue: 0.9)], installMode: "mode-jellyfin"),
+               symbol: "play.tv.fill", installMode: "mode-jellyfin"),
         LRMode(id: "audiobookshelf", title: "Audiobookshelf", tagline: "Audiobooks and podcasts, with progress sync",
-               symbol: "books.vertical.fill", colors: [Color(red: 0.95, green: 0.6, blue: 0.2), Color(red: 0.75, green: 0.35, blue: 0.2)], installMode: "mode-audiobookshelf"),
+               symbol: "books.vertical.fill", installMode: "mode-audiobookshelf"),
         LRMode(id: "codeserver", title: "Code Server", tagline: "VS Code in Safari, running on this iPhone",
-               symbol: "chevron.left.forwardslash.chevron.right", colors: [Color(red: 0.0, green: 0.48, blue: 0.8), Color(red: 0.13, green: 0.6, blue: 0.95)], installMode: "mode-codeserver"),
+               symbol: "chevron.left.forwardslash.chevron.right", installMode: "mode-codeserver"),
         LRMode(id: "plex", title: "Plex Media Server", tagline: "Your media library for Plex apps",
-               symbol: "play.rectangle.on.rectangle.fill", colors: [Color(red: 0.9, green: 0.63, blue: 0.05), Color(red: 0.75, green: 0.45, blue: 0.0)], installMode: "mode-plex"),
+               symbol: "play.rectangle.on.rectangle.fill", installMode: "mode-plex"),
         LRMode(id: "filebrowser", title: "File Browser", tagline: "Manage your Linux files from any browser",
-               symbol: "folder.fill.badge.gearshape", colors: [.teal, .cyan], installMode: "mode-filebrowser"),
+               symbol: "folder.fill.badge.gearshape", installMode: "mode-filebrowser"),
         LRMode(id: "syncthing", title: "Syncthing", tagline: "Keep folders in sync with your computers",
-               symbol: "arrow.triangle.2.circlepath.circle.fill", colors: [Color(red: 0.1, green: 0.55, blue: 0.85), .blue], installMode: "mode-syncthing"),
+               symbol: "arrow.triangle.2.circlepath.circle.fill", installMode: "mode-syncthing"),
         LRMode(id: "pihole", title: "Pi-hole", tagline: "Block ads and trackers for your whole Wi-Fi",
-               symbol: "shield.lefthalf.filled", colors: [Color(red: 0.6, green: 0.0, blue: 0.1), Color(red: 0.85, green: 0.15, blue: 0.2)], installMode: "mode-pihole"),
+               symbol: "shield.lefthalf.filled", installMode: "mode-pihole"),
     ]
     static let servicePorts = ["jellyfin": "8096", "audiobookshelf": "13378", "filebrowser": "8082", "syncthing": "8384", "codeserver": "8090", "plex": "32400", "pihole": "8053"]
     static let serviceFolders = ["jellyfin": "Media", "audiobookshelf": "Audiobooks", "filebrowser": "", "syncthing": "Sync", "pocket": "Pocket Cloud", "codeserver": "Projects", "plex": "Media"]
@@ -81,7 +80,8 @@ struct ModesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                hero
+                Text("Turn \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution())) into a coding workstation, a remote desktop or a home server. Each mode installs only when you ask.")
+                    .font(.subheadline).foregroundColor(.secondary).padding(.horizontal, 4).fixedSize(horizontal: false, vertical: true)
                 if !running {
                     notice("Start Linux on the Home screen to install or use a mode.", symbol: "power", color: .orange)
                 }
@@ -150,31 +150,6 @@ struct ModesView: View {
         }
     }
 
-    // MARK: Hero
-    private var hero: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                ForEach(Array(Self.modes.filter { ["agent", "liftoff", "arcadia"].contains($0.id) }.enumerated()), id: \.offset) { index, mode in
-                    LRIconTile(symbol: mode.symbol, colors: mode.colors, size: 38)
-                        .rotationEffect(.degrees(Double(index - 1) * 12))
-                        .offset(x: CGFloat(index - 1) * 14, y: index == 1 ? -4 : 4)
-                        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
-                }
-            }
-            .frame(width: 84, height: 64)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("LinuxRunner Modes").font(.title3.weight(.bold))
-                Text("Turn \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution())) into an AI workstation, a remote desktop, a web lab, a file server or a retro console, only when you want.")
-                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(LinearGradient(colors: [Color.purple.opacity(0.22), Color.blue.opacity(0.12), Color(.secondarySystemGroupedBackground)],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing)))
-    }
-
     // MARK: Cards
     private func installed(_ mode: LRMode) -> Bool {
         switch mode.id {
@@ -199,7 +174,7 @@ struct ModesView: View {
         let state = pill(mode)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                LRIconTile(symbol: mode.symbol, colors: mode.colors, size: 44)
+                LRIconTile(symbol: mode.symbol, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mode.title).font(.headline)
                     Text(mode.tagline).font(.caption).foregroundColor(.secondary)
@@ -225,7 +200,7 @@ struct ModesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(LinearGradient(colors: mode.colors.map { $0.opacity(active(mode) ? 0.8 : 0) }, startPoint: .leading, endPoint: .trailing), lineWidth: 1.5))
+            .stroke(Color.green.opacity(active(mode) ? 0.6 : 0), lineWidth: 1.5))
         .animation(.easeOut(duration: 0.2), value: status)
     }
 
@@ -413,23 +388,23 @@ struct ModesView: View {
         let disabled = !running || installing != nil || busy != nil
         HStack(spacing: 10) {
             if !installed(mode) {
-                primary("Install", symbol: "arrow.down.circle.fill", colors: mode.colors) { install(mode) }.disabled(disabled)
+                primary("Install", symbol: "arrow.down.circle.fill") { install(mode) }.disabled(disabled)
             } else if mode.id == "arcadia" {
-                primary("Play", symbol: "gamecontroller.fill", colors: mode.colors) { launchArcadia() }.disabled(!running)
+                primary("Play", symbol: "gamecontroller.fill") { launchArcadia() }.disabled(!running)
                 secondary("Update", symbol: "arrow.triangle.2.circlepath") { install(mode) }.disabled(disabled)
             } else if mode.id == "liftoff" && active(mode) {
-                primary("Open in Safari", symbol: "safari.fill", colors: mode.colors) {
+                primary("Open in Safari", symbol: "safari.fill") {
                     if let url = URL(string: "http://localhost:\(status["liftoff.port"] ?? "8080")") { UIApplication.shared.open(url) }
                 }
                 secondary(busy == mode.id ? "Stopping…" : "Stop", symbol: "stop.fill") { command(["stop", mode.id], mode) }.disabled(disabled)
             } else if isService(mode) && active(mode) {
-                primary("Open", symbol: "safari.fill", colors: mode.colors) {
+                primary("Open", symbol: "safari.fill") {
                     if let url = URL(string: "http://localhost:\(status["\(mode.id).port"] ?? Self.servicePorts[mode.id] ?? "")" + (mode.id == "plex" ? "/web" : "")) { UIApplication.shared.open(url) }
                 }
                 secondary("Restart", symbol: "arrow.clockwise") { command(["start", mode.id], mode) }.disabled(disabled)
                 secondary(busy == mode.id ? "…" : "Stop", symbol: "stop.fill") { command(["stop", mode.id], mode) }.disabled(disabled)
             } else if isService(mode) {
-                primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill", colors: mode.colors) { command(["start", mode.id], mode) }.disabled(disabled)
+                primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill") { command(["start", mode.id], mode) }.disabled(disabled)
                 Menu {
                     Button { logMode = mode } label: { Label("Show Log", systemImage: "doc.text") }
                     Button { install(mode) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
@@ -439,22 +414,22 @@ struct ModesView: View {
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
                 }.disabled(disabled)
             } else if mode.id == "agent" {
-                primary("Open Agent Terminal", symbol: "terminal.fill", colors: mode.colors) { openAgent() }.disabled(!running)
+                primary("Open Agent Terminal", symbol: "terminal.fill") { openAgent() }.disabled(!running)
                 secondary("Update", symbol: "arrow.triangle.2.circlepath") { install(mode) }.disabled(disabled)
             } else if active(mode) {
-                primary(busy == mode.id ? "Stopping…" : "Stop", symbol: "stop.fill", colors: [.red, .orange]) { command(["stop", mode.id], mode) }.disabled(disabled)
+                primary(busy == mode.id ? "Stopping…" : "Stop", symbol: "stop.fill", tint: .red) { command(["stop", mode.id], mode) }.disabled(disabled)
             } else {
-                primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill", colors: mode.colors) { command(["start", mode.id], mode) }
+                primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill") { command(["start", mode.id], mode) }
                     .disabled(disabled || (mode.id == "rdp" && status["desktop"] != "running"))
             }
         }
     }
 
-    private func primary(_ title: String, symbol: String, colors: [Color], action: @escaping () -> Void) -> some View {
+    private func primary(_ title: String, symbol: String, tint: Color = .accentColor, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).foregroundColor(.white)
                 .frame(maxWidth: .infinity).padding(.vertical, 11)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(tint))
         }.buttonStyle(.plain)
     }
     private func secondary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -863,7 +838,7 @@ struct ServerModeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                LRIconTile(symbol: "server.rack", colors: [Color(red: 0.2, green: 0.25, blue: 0.35), Color(red: 0.35, green: 0.45, blue: 0.6)], size: 44)
+                LRIconTile(symbol: "server.rack", size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Server Mode (24/7)").font(.headline)
                     Text("Keep this iPhone running your services around the clock").font(.caption).foregroundColor(.secondary)

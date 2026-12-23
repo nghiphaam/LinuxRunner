@@ -25,6 +25,7 @@
 // ad hoc hashtable
 struct entry {
     ino_t inode;
+    ino_t real_inode;
     char *path;
     struct list chain;
 };
@@ -67,15 +68,29 @@ int fakefs_rebuild(struct fakefs_db *fs, int root_fd) {
         bool found = false;
         list_for_each_entry(bucket, entry, chain) {
             if (entry->inode == inode) {
-                unlinkat(root_fd, fix_path(path), 0);
-                linkat(root_fd, fix_path(entry->path), root_fd, fix_path(path), 0);
                 found = true;
+                if (entry->real_inode == real_inode)
+                    break;   // the copy kept the link
+                // Link beside it and rename over: the name always has a file.
+                // The path then belongs to the first name's inode, not to the
+                // file that was just replaced (its number may be used again).
+                char temp[4200];
+                if ((size_t) snprintf(temp, sizeof(temp), "%s.lr-relink", fix_path(path)) >= sizeof(temp))
+                    break;
+                unlinkat(root_fd, temp, 0);
+                if (linkat(root_fd, fix_path(entry->path), root_fd, temp, 0) == 0) {
+                    if (renameat(root_fd, temp, root_fd, fix_path(path)) == 0)
+                        real_inode = entry->real_inode;
+                    else
+                        unlinkat(root_fd, temp, 0);
+                }
                 break;
             }
         }
         if (!found) {
             entry = malloc(sizeof(struct entry));
             entry->inode = inode;
+            entry->real_inode = real_inode;
             entry->path = strdup(path);
             list_add(bucket, &entry->chain);
         }

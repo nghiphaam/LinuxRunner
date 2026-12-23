@@ -26,10 +26,13 @@ if [ "$environment" = gnome ] && ! command -v gnome-shell >/dev/null; then echo 
 for lr_de in mate:mate-session cinnamon:cinnamon-session budgie:budgie-desktop cosmic:cosmic-session; do
  if [ "$environment" = "${lr_de%%:*}" ] && ! command -v "${lr_de#*:}" >/dev/null; then echo "DESKTOP_STARTUP: ${lr_de%%:*}=not-installed; starting the LinuxRunner desktop"; environment=linuxrunner; fi
 done
+. ./wayland-native.sh
+wayland=0; if lr_wayland_desktop "$environment" start; then wayland=1; echo "DESKTOP_STARTUP: $environment${lr_version:+ $lr_version} runs as a Wayland session"; fi
 if [ "$environment" = wayfire ] && ! command -v wayfire >/dev/null; then echo 'DESKTOP_STARTUP: wayfire=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install Wayfire)'; environment=linuxrunner; fi
 if [ "$environment" = hyprland ] && { ! command -v Hyprland >/dev/null || ! [ -c /dev/dri/card0 ]; }; then echo 'DESKTOP_STARTUP: hyprland=unavailable (not installed or no software KMS device); starting the LinuxRunner desktop'; environment=linuxrunner; fi
 if [ "$environment" = enlightenment ] && [ "$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" = debian ]; then echo 'DESKTOP_STARTUP: enlightenment=not-available-on-debian (stops at its splash screen); starting the LinuxRunner desktop'; environment=linuxrunner; fi
-if [ "$environment" = plasma ] && ! command -v startplasma-x11 >/dev/null; then echo 'DESKTOP_STARTUP: plasma=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install KDE Plasma)'; environment=linuxrunner; fi
+if [ "$environment" = plasma ] && [ "$wayland" = 0 ] && [ "$(id -u)" = 0 ] && ! command -v startplasma-x11 >/dev/null && command -v startplasma-wayland >/dev/null; then echo 'DESKTOP_STARTUP: plasma=needs-regular-user (KWin does not run as root); starting the LinuxRunner desktop'; environment=linuxrunner; fi
+if [ "$environment" = plasma ] && [ "$wayland" = 0 ] && ! command -v startplasma-x11 >/dev/null; then echo 'DESKTOP_STARTUP: plasma=not-installed; starting the LinuxRunner desktop (Settings › Desktop Environment › Install KDE Plasma)'; environment=linuxrunner; fi
 [ -x ./desktop-probe ] || { echo 'DESKTOP_STARTUP: missing=desktop-probe; run Install Desktop Support'; exit 127; }
 wm= panel= surface= conf= limit=120 integrated=0
 # Faster logins for session-managed desktops: their session managers start
@@ -77,13 +80,63 @@ fi
 publish_wayland() {
  env_file="$HOME/.cache/linuxrunner/desktop.env"
  [ -f "$env_file" ] && grep -q '^DISPLAY=' "$env_file" || { echo "DESKTOP_STARTUP: wayland socket not published ($env_file missing)"; return 0; }
- { grep -v '^WAYLAND_DISPLAY=' "$env_file"; echo "WAYLAND_DISPLAY=$1"; } > "$env_file.new" && chmod 600 "$env_file.new" && mv "$env_file.new" "$env_file" &&
+ { grep -v '^X*WAYLAND_' "$env_file"; echo "WAYLAND_DISPLAY=$1"; [ -z "${2:-}" ] || xwayland_env "$2"; } > "$env_file.new" && chmod 600 "$env_file.new" && mv "$env_file.new" "$env_file" &&
   echo "DESKTOP_STARTUP: wayland socket published for launched programs ($1)"
+ lr_xdisplay=$(sed -n 's/^XWAYLAND_DISPLAY=//p' "$env_file"); lr_xcookie=$(sed -n 's/^XWAYLAND_AUTHORITY=//p' "$env_file")
+ if [ "$environment" = gnome ] && [ -n "$lr_xdisplay" ] && [ -n "$lr_xcookie" ]; then
+  dbus-update-activation-environment DISPLAY="$lr_xdisplay" XAUTHORITY="$lr_xcookie" || true
+ fi
+}
+# The compositor's own X server for programs that only know X11: the display whose
+# lock it holds, and the cookie it wrote. $1 = pattern of the compositor's name.
+xwayland_env() {
+ i=0
+ while :; do
+  for lock in /tmp/.X*-lock; do
+   pid=$(tr -d ' ' < "$lock" 2>/dev/null) || continue
+   case "$pid" in ''|*[!0-9]*) continue;; esac
+   [ -O "/proc/$pid" ] && grep -qx "$1" "/proc/$pid/comm" 2>/dev/null || continue
+   number=${lock#/tmp/.X}; number=${number%-lock}
+   cookie=$(ls -t "$XDG_RUNTIME_DIR"/xauth_* "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* 2>/dev/null | head -n 1)
+   if [ -n "$cookie" ]; then printf 'XWAYLAND_DISPLAY=:%s\nXWAYLAND_AUTHORITY=%s\n' "$number" "$cookie"; return 0; fi
+  done
+  i=$((i+1)); [ "$i" -lt 60 ] || return 0; sleep .5
+ done
+}
+# $1 = socket name pattern; $2 = output size to set on a nested wlroots output;
+# $3 = name of a compositor that brings its own Xwayland.
+publish_wayland_when_ready() {
+ ( i=0
+   until socket=$(ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -m1 "^$1\$") && [ -S "$XDG_RUNTIME_DIR/$socket" ]; do
+    i=$((i+1)); [ "$i" -lt 600 ] || { echo "DESKTOP_STARTUP: no wayland socket in $XDG_RUNTIME_DIR"; exit 0; }; sleep .5; done
+   publish_wayland "$XDG_RUNTIME_DIR/$socket" "${3:-}"
+   if [ -n "${2:-}" ] && command -v wlr-randr >/dev/null; then
+    export WAYLAND_DISPLAY="$socket"; i=0
+    until wlr-randr --output X11-1 --custom-mode "$2"; do i=$((i+1)); [ "$i" -lt 20 ] || { echo 'DESKTOP_STARTUP: output size not set'; exit 0; }; sleep 1; done
+   fi ) >> "$session/application.log" 2>&1 &
+}
+gnome_flavor() {
+ # Zorin OS: Zorin's own session mode; its GSettings overrides ([...:zorin])
+ # select the Zorin menu, taskbar, desktop icons, tiling and themes.
+ if [ "$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" = zorin ] && [ -f /usr/share/gnome-shell/modes/zorin.json ]; then
+  export XDG_CURRENT_DESKTOP=zorin:GNOME DESKTOP_SESSION=zorin GNOME_SHELL_SESSION_MODE=zorin
+  echo 'DESKTOP_STARTUP: gnome flavor=zorin (Zorin Desktop)'
+ fi
+ # GNOME's session sets this; the Zorin menu (and other menu-based
+ # launchers) read gnome-applications.menu through it.
+ [ ! -r /etc/xdg/menus/gnome-applications.menu ] || export XDG_MENU_PREFIX=gnome-
 }
 component_name() { [ "$environment" != plasma ] || { echo "Plasma session (plasma.log)"; return; }; [ "$environment" != lxqt ] || { echo "LXQt session (lxqt.log)"; return; }; [ "$environment" != xfce ] || { echo "Xfce session (xfce.log)"; return; }; [ "$environment" != enlightenment ] || { echo "Enlightenment (enlightenment.log)"; return; }; [ "$environment" != wayfire ] || { echo "Wayfire (wayfire.log)"; return; }; [ "$environment" != hyprland ] || { case "$1" in "$panel") echo "KMS display bridge (kms-bridge.log)";; *) echo "Hyprland (hyprland.log)";; esac; return; }; case "$1" in "$wm") echo "window manager (wm.log)";; "$panel") echo "panel (panel.log)";; "$surface") echo "desktop surface (desktop.log)";; *) echo unknown;; esac; }
 cleanup() { trap - EXIT; for pid in "$surface" "$panel" "$wm" "$conf"; do [ -z "$pid" ] || kill "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
-if [ "$environment" = plasma ]; then
+if [ "$environment" = plasma ] && [ "$wayland" = 1 ]; then
+ export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 DESKTOP_SESSION=plasma XDG_MENU_PREFIX=plasma-
+ unset WAYLAND_DISPLAY
+ /bin/sh ./plasma-wayland.sh "$session" > "$session/plasma.log" 2>&1 & wm=$!; panel=$wm; surface=$wm
+ publish_wayland_when_ready 'wayland-[0-9]*' '' 'kwin_wayland.*'
+ integrated=1; limit=960
+ echo "DESKTOP_STARTUP: environment=plasma session=$wm (Wayland, nested in X)"
+elif [ "$environment" = plasma ]; then
  command -v startplasma-x11 >/dev/null || { echo 'DESKTOP_STARTUP: missing=startplasma-x11; install KDE Plasma (plasma-desktop kwin-x11)'; exit 127; }
  # One process tree (ksmserver, KWin, plasmashell): it is the window manager, panel and desktop.
  # No systemd: Plasma's session manager starts its components itself.
@@ -259,19 +312,19 @@ elif [ "$environment" = enlightenment ]; then
  integrated=1
  enlightenment_start > "$session/enlightenment.log" 2>&1 & wm=$!; panel=$wm; surface=$wm; limit=600
  echo "DESKTOP_STARTUP: environment=enlightenment session=$wm"
+elif [ "$environment" = gnome ] && [ "$wayland" = 1 ]; then
+ export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_TYPE=wayland DESKTOP_SESSION=ubuntu GNOME_SHELL_SESSION_MODE=ubuntu
+ gnome_flavor
+ unset WAYLAND_DISPLAY
+ /bin/sh ./gnome-wayland.sh "$session" > "$session/gnome.log" 2>&1 & wm=$!; panel=$wm; surface=$wm
+ publish_wayland_when_ready wayland-1 '' gnome-shell
+ integrated=1; limit=600
+ echo "DESKTOP_STARTUP: environment=gnome session=$wm (Wayland, nested in X)"
 elif [ "$environment" = gnome ]; then
  # Real GNOME Shell/Mutter X11; its required system services are supervised
  # before the regular-user session starts. The guest chooses its renderer.
  export XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_TYPE=x11 DESKTOP_SESSION=ubuntu GNOME_SHELL_SESSION_MODE=ubuntu
- # Zorin OS: Zorin's own session mode; its GSettings overrides ([...:zorin])
- # select the Zorin menu, taskbar, desktop icons, tiling and themes.
- if [ "$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" = zorin ] && [ -f /usr/share/gnome-shell/modes/zorin.json ]; then
-  export XDG_CURRENT_DESKTOP=zorin:GNOME DESKTOP_SESSION=zorin GNOME_SHELL_SESSION_MODE=zorin
-  echo 'DESKTOP_STARTUP: gnome flavor=zorin (Zorin Desktop)'
- fi
- # GNOME's session sets this; the Zorin menu (and other menu-based
- # launchers) read gnome-applications.menu through it.
- [ ! -r /etc/xdg/menus/gnome-applications.menu ] || export XDG_MENU_PREFIX=gnome-
+ gnome_flavor
  gnome-shell --x11 --replace > "$session/gnome.log" 2>&1 & wm=$!; panel=$wm; surface=$wm
  integrated=1; limit=600
  echo "DESKTOP_STARTUP: environment=gnome session=$wm"
@@ -312,6 +365,17 @@ elif [ "$environment" = cosmic ]; then
  cosmic-session > "$session/cosmic.log" 2>&1 & wm=$!; panel=$wm; surface=$wm
  integrated=1; limit=600
  echo "DESKTOP_STARTUP: environment=cosmic session=$wm (nested in X, GPU)"
+elif [ "$environment" = budgie ] && [ "$wayland" = 1 ]; then
+ # Budgie on labwc (wlroots): wlroots' X11 backend draws with its software
+ # renderer into one window that fills this X server, as Wayfire does.
+ export XDG_CURRENT_DESKTOP=Budgie XDG_SESSION_TYPE=wayland DESKTOP_SESSION=budgie-desktop
+ export WLR_BACKENDS=x11 WLR_RENDERER=pixman WLR_X11_OUTPUTS=1 GSK_RENDERER=cairo
+ unset WAYLAND_DISPLAY
+ startbudgielabwc > "$session/budgie.log" 2>&1 & wm=$!; panel=$wm; surface=$wm
+ geometry=$(xwininfo -root 2>/dev/null | awk '/-geometry/{split($2,g,"+"); print g[1]}')
+ publish_wayland_when_ready 'wayland-[0-9]*' "$geometry"
+ integrated=1; limit=600
+ echo "DESKTOP_STARTUP: environment=budgie session=$wm (Wayland, nested in X) output=${geometry:-unknown}"
 elif [ "$environment" = budgie ]; then
  # Budgie (X11): budgie-desktop starts the Budgie window manager and panel.
  export XDG_CURRENT_DESKTOP=Budgie:GNOME XDG_SESSION_TYPE=x11 DESKTOP_SESSION=budgie-desktop
@@ -670,6 +734,14 @@ nested_output_mapped() {
  done
  return 1
 }
+report_session() { # nested compositors that show X11 after all: see gnome-wayland.sh, plasma-wayland.sh
+ echo "environment=$environment"
+ [ "$wayland" != 1 ] || grep -q '_WAYLAND: .*fallback=x11' "$session/plasma.log" "$session/gnome.log" 2>/dev/null || echo display_server=wayland
+}
+# The panel exists once Plasma's shell is on the session bus.
+plasma_shown() {
+ [ "${plasma_seen:-0}" = 1 ] || { dbus-send --session --print-reply --reply-timeout=5000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.kde.plasmashell 2>/dev/null | grep -q true && plasma_seen=1; }
+}
 desktop_ready() {
  ./desktop-probe > "$session/desktop-state.probe" || return 1
  # Mutter can claim X11 window-manager ownership before GNOME Shell finishes
@@ -681,6 +753,10 @@ desktop_ready() {
  case "$environment" in
   hyprland) ! grep -q 'KMS_BRIDGE: first frame' "$session/kms-bridge.log" 2>/dev/null || echo wm=1 >> "$session/desktop-state.probe";;
   # COSMIC: its output window fills the screen and the panel has started.
+  # Nested GNOME and Budgie: the output fills the screen and the panel is up.
+  plasma) if [ "$wayland" = 1 ] && nested_output_mapped && pgrep -u "$(id -u)" -x plasmashell >/dev/null && plasma_shown; then echo wm=1 >> "$session/desktop-state.probe"; fi;;
+  gnome) [ "$wayland" != 1 ] || ! nested_output_mapped || echo wm=1 >> "$session/desktop-state.probe";;
+  budgie) if [ "$wayland" = 1 ] && nested_output_mapped && pgrep -u "$(id -u)" -x budgie-panel >/dev/null; then echo wm=1 >> "$session/desktop-state.probe"; fi;;
   cosmic) if nested_output_mapped && grep -q 'starting process.*cosmic-panel' "$session/cosmic.log" 2>/dev/null; then echo wm=1 >> "$session/desktop-state.probe"; fi;;
   wayfire) if [ "${wf_gpu:-0}" = 1 ]; then ! grep -q 'KMS_BRIDGE: first frame' "$session/kms-bridge.log" 2>/dev/null || echo wm=1 >> "$session/desktop-state.probe"
            else ! nested_output_mapped || echo wm=1 >> "$session/desktop-state.probe"; fi;;
@@ -707,18 +783,19 @@ until desktop_ready; do
  i=$((i+1)); [ "$i" -lt "$limit" ] || { echo "DESKTOP_STARTUP: readiness_timeout after $(( $(date +%s) - started ))s (inspect wm/panel/desktop logs)"; cat "$session/desktop-state.new"; head -n 120 /proc/ish/tasks; exit 1; }; sleep .5
 done
 lr_stage desktop_ready "environment=$environment (first frame for KMS compositors)"
-echo "environment=$environment" >> "$session/desktop-state.new"
+report_session >> "$session/desktop-state.new"
 mv "$session/desktop-state.new" "$session/desktop-state"
 echo "DESKTOP_STARTUP: ready=$(sed -n 's/^ready=//p' "$session/desktop-state") wm=PASS panel=$([ -n "$panel" ] && echo PASS || echo FAILED) surface=$([ -n "$surface" ] && echo PASS || echo FAILED) ready_after=$(( $(date +%s) - started ))s rendering=requires-frame-observation"
 mkdir -p "$session/requests"
 health_tick=0
+. ./session-wait.sh
 while [ ! -e "$session/stop" ]; do
  supervise DESKTOP_SESSION
- health_tick=$((health_tick+1))
+ [ -n "$lr_wait_helper" ] || health_tick=$((health_tick+1))
  if [ "$health_tick" -ge 10 ]; then
   health_tick=0
   if desktop_ready; then
-   echo "environment=$environment" >> "$session/desktop-state.new"
+   report_session >> "$session/desktop-state.new"
    mv "$session/desktop-state.new" "$session/desktop-state"
   fi
  fi
@@ -729,5 +806,8 @@ while [ ! -e "$session/stop" ]; do
   (code=0; /bin/sh "$request.running" >> "$session/application.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$session/requests/$name.result"; rm -f "$request.running") &
   echo "DESKTOP_LAUNCH: request=$name started"
  done
- sleep .5
+ # Wakes at once for a request, the stop file or an ended component; a full
+ # fifteen seconds without any of them is the cue for the next health check.
+ waited=0; lr_wait 15000 .5 "f:$session/stop" "d:$session/requests" ${wm:+"p:$wm"} ${panel:+"p:$panel"} ${surface:+"p:$surface"} || waited=$?
+ if [ -n "$lr_wait_helper" ] && [ "$waited" = 0 ]; then health_tick=10; fi
 done

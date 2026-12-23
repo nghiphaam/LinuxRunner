@@ -18,84 +18,49 @@ struct HomeStatus: View {
         switch phase { case .ready: return .green; case .degraded: return .yellow; case .starting: return .orange; case .stopped: return .gray; case .off: return .red }
     }
     private var title: String {
-        switch phase { case .ready: return "Ready"; case .degraded: return "Limited"; case .starting: return "Starting"; case .stopped: return "Stopped"; case .off: return "Linux off" }
+        switch phase { case .ready: return "Ready"; case .degraded: return "Limited"; case .starting: return "Starting"; case .stopped: return "Desktop off"; case .off: return "Linux off" }
     }
     var body: some View {
         Menu {
             if let open { Button { open() } label: { Label(phase == .stopped ? "Open Desktop" : "Show Desktop", systemImage: "desktopcomputer") } }
             if let stop { Button(role: .destructive) { stop() } label: { Label("Stop Desktop", systemImage: "power") } }
         } label: {
-            HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.18)).frame(width: 28, height: 28)
-                    if phase == .starting { ProgressView().scaleEffect(0.6).tint(color) }
-                    else { Image(systemName: phase == .off ? "power" : "desktopcomputer").font(.system(size: 13, weight: .semibold)).foregroundColor(color) }
-                }
-                Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
-                Circle().fill(color).frame(width: 7, height: 7)
+            HStack(spacing: 7) {
+                if phase == .starting { ProgressView().scaleEffect(0.7).frame(width: 8, height: 8) }
+                else { Circle().fill(color).frame(width: 8, height: 8) }
+                Text(title).font(.subheadline.weight(.medium)).foregroundColor(.primary).lineLimit(1).fixedSize()
             }
-            .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
         }
         .disabled(open == nil && stop == nil)
-        .accessibilityLabel("Desktop status: \(title)")
+        .accessibilityLabel("Status: \(title)")
         .animation(.easeInOut(duration: 0.25), value: phase)
     }
 }
 
-/// Rounded-square app tile with a label underneath.
+/// One destination on Home: symbol and title in a card that fills its column.
 struct HomeTile: View {
     let title: String
     let symbol: String
-    let colors: [Color]
-    var large = false
-    var badge = false
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    var active = false
     var body: some View {
-        if !large && sizeClass == .regular {
-            // iPad: the four small tiles become wide cards that fill the row
-            // instead of small icons separated by large gaps.
-            HStack(spacing: 12) {
-                icon(size: 44)
-                Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-            }
-            .padding(12).frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-        } else if large {
-            HStack(spacing: 12) {
-                icon(size: 46)
-                // Short titles stay on one line ("App Store"); longer ones use
-                // two ("CPU & Memory", "Task Manager") instead of truncating.
-                Text(title).font(.headline).foregroundColor(.primary).lineLimit(title.count > 10 ? 2 : 1).minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(14).frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-        } else {
-            VStack(spacing: 7) {
-                icon(size: 60)
-                Text(title).font(.caption.weight(.medium)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
-            }.frame(maxWidth: .infinity)
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundColor(.accentColor).frame(width: 26)
+            Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if active { Circle().fill(Color.green).frame(width: 8, height: 8).accessibilityLabel("Active") }
         }
-    }
-    private func icon(size: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: size, height: size)
-            .overlay(Image(systemName: symbol).font(.system(size: size * 0.42, weight: .semibold)).foregroundColor(.white))
-            .overlay(alignment: .topTrailing) {
-                if badge { Circle().fill(Color.green).frame(width: 12, height: 12).overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2)).offset(x: 3, y: -3) }
-            }
-            .shadow(color: colors.last?.opacity(0.25) ?? .clear, radius: 6, y: 3)
+        .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 56)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .contentShape(Rectangle())
     }
 }
 
 struct HomeTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
@@ -109,33 +74,36 @@ struct HomeTasks: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Tasks").font(.headline)
                 ForEach(center.entries.prefix(4)) { entry in
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color(entry).opacity(0.18)).frame(width: 34, height: 34)
-                                if entry.ended == nil && entry.state != .pausedByIOS { ProgressView().scaleEffect(0.7).tint(color(entry)) }
-                                else { Image(systemName: symbol(entry)).foregroundColor(color(entry)).font(.system(size: 15, weight: .semibold)) }
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Text(entry.detail).font(.caption).foregroundColor(.secondary).lineLimit(2)
-                                if let fraction = entry.fraction, entry.ended == nil { ProgressView(value: fraction).tint(color(entry)) }
-                            }
-                            Spacer(minLength: 6)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(entry.state.rawValue).font(.caption2.weight(.semibold)).foregroundColor(color(entry))
-                                Text(elapsed(entry, now: context.date)).font(.caption2.monospacedDigit()).foregroundColor(.secondary)
-                            }
-                        }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-                    }
+                    // Only a running task's clock ticks; finished ones are still.
+                    if entry.ended == nil { TimelineView(.periodic(from: .now, by: 1)) { row(entry, now: $0.date) } }
+                    else { row(entry, now: .now) }
                 }
             }
         }
     }
+    private func row(_ entry: LongTaskCenter.Entry, now: Date) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color(entry).opacity(0.18)).frame(width: 34, height: 34)
+                if entry.ended == nil && entry.state != .pausedByIOS { ProgressView().scaleEffect(0.7).tint(color(entry)) }
+                else { Image(systemName: symbol(entry)).foregroundColor(color(entry)).font(.system(size: 15, weight: .semibold)) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(entry.detail).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                if let fraction = entry.fraction, entry.ended == nil { ProgressView(value: fraction).tint(color(entry)) }
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(entry.state.rawValue).font(.caption2.weight(.semibold)).foregroundColor(color(entry))
+                Text(elapsed(entry, now: now)).font(.caption2.monospacedDigit()).foregroundColor(.secondary)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+    }
     private func color(_ e: LongTaskCenter.Entry) -> Color {
-        switch e.state { case .completed: return .green; case .failed: return .red; case .pausedByIOS: return .orange; case .backgroundGranted: return .indigo; case .running: return .blue }
+        switch e.state { case .completed: return .green; case .failed: return .red; case .pausedByIOS: return .orange; case .backgroundGranted, .running: return .accentColor }
     }
     private func symbol(_ e: LongTaskCenter.Entry) -> String {
         switch e.state { case .completed: return "checkmark"; case .failed: return "xmark"; case .pausedByIOS: return "pause.fill"; default: return "hourglass" }
@@ -160,20 +128,17 @@ struct DesktopPreviewCard: View {
     var body: some View {
         Button(action: open) {
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(white: 0.06))
+                Color(white: 0.06)
                 if let image, phase != .off, phase != .stopped {
                     Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(6)
                 } else if let last = image ?? DesktopPreviewCard.lastFrame {
                     // The last frame of your desktop, dimmed: what Open Desktop brings back.
-                    Image(uiImage: last).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(6)
-                        .saturation(0.6).opacity(0.45)
-                    caption
+                    Image(uiImage: last).resizable().interpolation(.high).aspectRatio(contentMode: .fit).saturation(0.6).opacity(0.45)
                 } else {
-                    MiniDesktopArt().clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(6)
-                    caption
+                    VStack(spacing: 8) {
+                        Image(systemName: "desktopcomputer").font(.system(size: 34, weight: .light))
+                        Text("Your desktop appears here").font(.footnote)
+                    }.foregroundColor(Color.white.opacity(0.45))
                 }
                 if phase == .starting {
                     VStack { Spacer(); HStack(spacing: 8) { ProgressView().tint(.white); Text(stateText).font(.caption.weight(.medium)).foregroundColor(.white) }
@@ -181,7 +146,6 @@ struct DesktopPreviewCard: View {
                 }
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         }
         .buttonStyle(HomeTileStyle())
         .accessibilityLabel(phase == .ready || phase == .degraded ? "Live desktop preview. Opens the desktop." : "Desktop. \(stateText)")
@@ -205,74 +169,29 @@ struct DesktopPreviewCard: View {
         lastSaved = Date()
         DispatchQueue.global(qos: .utility).async { try? image.jpegData(compressionQuality: 0.7)?.write(to: lastFrameURL, options: .atomic) }
     }
-    private var caption: some View {
-        VStack { Spacer(); HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(phase == .off ? "Linux is not running" : phase == .starting ? "Starting desktop…" : "Desktop stopped").font(.subheadline.weight(.semibold)).foregroundColor(.white)
-                Text(phase == .off ? "Tap to start Linux" : "Tap to start your desktop").font(.caption).foregroundColor(.white.opacity(0.7))
-            }
-            Spacer()
-        }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 30) }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}
-
-/// A drawn miniature desktop (wallpaper, two windows, a panel) for when no
-/// frame of the user's desktop exists yet. Pure shapes: no images, no icons.
-struct MiniDesktopArt: View {
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            ZStack(alignment: .topLeading) {
-                LinearGradient(colors: [Color(red: 0.07, green: 0.12, blue: 0.30), Color(red: 0.20, green: 0.10, blue: 0.38), Color(red: 0.05, green: 0.05, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Circle().fill(Color(red: 0.35, green: 0.45, blue: 1.0).opacity(0.35)).frame(width: w * 0.7).blur(radius: 40).offset(x: w * 0.35, y: -h * 0.2)
-                window(width: w * 0.46, height: h * 0.48).offset(x: w * 0.08, y: h * 0.12)
-                window(width: w * 0.40, height: h * 0.42).offset(x: w * 0.46, y: h * 0.30)
-                VStack { Spacer()
-                    HStack(spacing: 6) {
-                        Capsule().fill(Color.white.opacity(0.55)).frame(width: 22, height: 6)
-                        ForEach(0..<3) { _ in RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.25)).frame(width: 14, height: 6) }
-                        Spacer()
-                        Capsule().fill(Color.white.opacity(0.35)).frame(width: 26, height: 6)
-                    }.padding(.horizontal, 10).frame(height: max(14, h * 0.08)).background(Color.black.opacity(0.45))
-                }
-            }
-        }
-    }
-    private func window(width: CGFloat, height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) { ForEach(0..<3) { _ in Circle().fill(Color.white.opacity(0.35)).frame(width: 5, height: 5) }; Spacer() }
-                .padding(.horizontal, 7).frame(height: 12).background(Color.white.opacity(0.14))
-            Rectangle().fill(Color.white.opacity(0.07))
-        }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-    }
 }
 
 // MARK: - Distributions
 
 /// Distributions LinuxRunner can actually install, in setup order.
 struct CatalogDistribution: Identifiable {
-    let id: String, name: String, summary: String, detail: String
-    let experimental: Bool
+    let id: String, name: String, detail: String
+    var recommended = false, experimental = false
     static let all: [CatalogDistribution] = [
-        .init(id: "debian", name: "Debian 13", summary: "Recommended", detail: "Stable, widest app support, all desktops", experimental: false),
-        .init(id: "arch", name: "Arch Linux ARM", summary: "Rolling release", detail: "pacman, X11 and Wayland desktops, KDE Plasma", experimental: false),
-        .init(id: "fedora", name: "Fedora 44", summary: "DNF userspace", detail: "Lightweight desktop and KDE Plasma", experimental: false),
-        .init(id: "ubuntu", name: "Ubuntu 24.04", summary: "Ubuntu Base", detail: "APT, i3 and Ubuntu GNOME", experimental: false),
-        .init(id: "pop", name: "Pop!_OS 24.04", summary: "By System76", detail: "Ubuntu base with Pop!_OS's repository and look", experimental: false),
-        .init(id: "zorin", name: "Zorin OS 18", summary: "Windows-like", detail: "Ubuntu base with Zorin OS's repositories and look", experimental: false),
-        .init(id: "void", name: "Void Linux", summary: "Independent", detail: "Independent rolling release with xbps; very light", experimental: false),
-        .init(id: "nixos", name: "NixOS 26.05", summary: "Declarative · Experimental", detail: "Genuine NixOS with the Nix package manager; Xfce desktop", experimental: true),
-        .init(id: "manjaro", name: "Manjaro ARM", summary: "Arch-based · Experimental", detail: "Manjaro's repositories with Arch's desktops", experimental: true),
-        .init(id: "opensuse", name: "openSUSE Tumbleweed", summary: "zypper · Experimental", detail: "openSUSE's rolling release; Xfce desktop", experimental: true),
-        .init(id: "gentoo", name: "Gentoo", summary: "emerge · Experimental", detail: "Gentoo with prebuilt binary packages; terminal", experimental: true),
-        .init(id: "kali", name: "Kali Linux", summary: "Security tools", detail: "Kali's Xfce desktop and tool sets", experimental: false),
-        .init(id: "alpine", name: "Alpine 3.24", summary: "Small and fast", detail: "Mainly for the terminal", experimental: false),
-        .init(id: "steamos", name: "SteamOS ARM64", summary: "Valve SteamFrame image", detail: "Downloads Valve's ARM64 recovery image; not official SteamOS support, no Steam games", experimental: true),
+        .init(id: "debian", name: "Debian 13", detail: "Stable, with the widest choice of apps and desktops", recommended: true),
+        .init(id: "ubuntu", name: "Ubuntu 26.04 LTS", detail: "APT, with GNOME, KDE Plasma, Xfce, MATE, Cinnamon and Budgie"),
+        .init(id: "arch", name: "Arch Linux ARM", detail: "Rolling release with pacman and KDE Plasma"),
+        .init(id: "fedora", name: "Fedora 44", detail: "DNF, a light desktop and KDE Plasma"),
+        .init(id: "pop", name: "Pop!_OS 24.04", detail: "System76's packages and look on Ubuntu 24.04"),
+        .init(id: "zorin", name: "Zorin OS 18", detail: "A Windows-like GNOME desktop on Ubuntu 24.04"),
+        .init(id: "void", name: "Void Linux", detail: "Independent rolling release with xbps; very light"),
+        .init(id: "kali", name: "Kali Linux", detail: "Security tools and Kali's Xfce desktop"),
+        .init(id: "alpine", name: "Alpine 3.24", detail: "Small and fast, mainly for the terminal"),
+        .init(id: "nixos", name: "NixOS 26.05", detail: "Declarative, with the Nix package manager and Xfce", experimental: true),
+        .init(id: "manjaro", name: "Manjaro ARM", detail: "Manjaro's repositories with Arch's desktops", experimental: true),
+        .init(id: "opensuse", name: "openSUSE Tumbleweed", detail: "Rolling release with zypper and Xfce", experimental: true),
+        .init(id: "gentoo", name: "Gentoo", detail: "Prebuilt binary packages; terminal only", experimental: true),
+        .init(id: "steamos", name: "SteamOS ARM64", detail: "Valve's recovery image. Unofficial; no Steam games", experimental: true),
     ]
 }
 
@@ -334,17 +253,13 @@ struct DesktopBadge: View {
         Self.cache[desktopID] = image
         return image
     }
-    private var tile: (symbol: String, colors: [Color]) {
+    private var symbol: String {
         switch desktopID {
-        case "i3": return ("square.grid.2x2.fill", [Color(red: 0.20, green: 0.24, blue: 0.30), Color(red: 0.36, green: 0.44, blue: 0.54)])
-        case "wayfire": return ("flame.fill", [Color(red: 1.00, green: 0.58, blue: 0.20), Color(red: 0.90, green: 0.25, blue: 0.20)])
-        case "hyprland": return ("square.grid.3x2.fill", [Color(red: 0.20, green: 0.80, blue: 0.90), Color(red: 0.25, green: 0.40, blue: 0.95)])
-        case "enlightenment": return ("sparkles", [Color(red: 0.62, green: 0.36, blue: 0.95), Color(red: 0.95, green: 0.35, blue: 0.62)])
-        case "mate": return ("leaf.fill", [Color(red: 0.45, green: 0.75, blue: 0.30), Color(red: 0.20, green: 0.55, blue: 0.25)])
-        case "cinnamon": return ("circle.grid.cross.fill", [Color(red: 0.85, green: 0.55, blue: 0.30), Color(red: 0.60, green: 0.35, blue: 0.20)])
-        case "cosmic": return ("sparkle", [Color(red: 0.28, green: 0.75, blue: 0.85), Color(red: 0.55, green: 0.40, blue: 0.95)])
-        case "budgie": return ("circle.hexagongrid.fill", [Color(red: 0.30, green: 0.60, blue: 0.95), Color(red: 0.55, green: 0.35, blue: 0.85)])
-        default: return ("macwindow.on.rectangle", [Color(red: 0.25, green: 0.50, blue: 1.00), Color(red: 0.36, green: 0.30, blue: 0.90)])
+        case "i3", "hyprland": return "square.split.2x2"
+        case "wayfire": return "flame"
+        case "mate": return "leaf"
+        case "cinnamon": return "circle.grid.cross"
+        default: return "macwindow"
         }
     }
     var body: some View {
@@ -357,9 +272,7 @@ struct DesktopBadge: View {
                 RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(Color(white: 0.96))
                     .overlay(Image(uiImage: logo).resizable().interpolation(.high).scaledToFit().padding(size * 0.12))
             } else {
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                    .fill(LinearGradient(colors: tile.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(Image(systemName: tile.symbol).font(.system(size: size * 0.42, weight: .semibold)).foregroundColor(.white))
+                LRIconTile(symbol: symbol, size: size)
             }
         }
         .frame(width: size, height: size)
@@ -386,7 +299,7 @@ struct DesktopChoiceCard: View {
                     if !option.badges(distro).isEmpty {
                         HStack(spacing: 6) {
                             ForEach(option.badges(distro), id: \.self) { badge in
-                                StatusChip(text: badge, color: badge == "Recommended" ? .accentColor : badge == "Experimental" ? .orange : .green)
+                                StatusChip(text: badge, color: badge == "Recommended" ? .accentColor : badge == "Experimental" ? .orange : .secondary)
                                     .fixedSize()
                             }
                         }
@@ -450,25 +363,27 @@ struct InstalledDistributionCard: View {
     }
 }
 
-struct CatalogDistributionCard: View {
+/// One installable distribution in the list.
+struct CatalogDistributionRow: View {
     let item: CatalogDistribution
     let installed: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                DistroBadge(distributionID: item.id, size: 38)
-                Spacer()
-                if item.experimental { StatusChip(text: "Experimental", color: .orange) }
+        HStack(spacing: 12) {
+            DistroBadge(distributionID: item.id, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                    if item.recommended && !installed { StatusChip(text: "Recommended", color: .accentColor).fixedSize() }
+                }
+                Text(item.detail).font(.caption).foregroundColor(.secondary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
-            Text(item.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
-            Text(item.summary).font(.caption).foregroundColor(.secondary)
-            Text(item.detail).font(.caption2).foregroundColor(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Label(installed ? "Add Another" : "Install", systemImage: installed ? "plus" : "arrow.down.circle")
-                .font(.caption.weight(.semibold)).foregroundColor(.accentColor)
+            Spacer(minLength: 8)
+            Text(installed ? "Add Another" : "Install").font(.footnote.weight(.semibold)).foregroundColor(.accentColor).lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
         }
-        .padding(14).frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -608,7 +523,7 @@ struct SystemResourcesView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            LRIconTile(symbol: "speedometer", colors: [.indigo, .teal], size: 54)
+            LRIconTile(symbol: "speedometer", size: 54)
             VStack(alignment: .leading, spacing: 3) {
                 Text(UIDevice.current.model).font(.headline)
                 Text("\(coreSummary) · \(deviceGB) GB memory").font(.subheadline).foregroundStyle(.secondary)
@@ -631,7 +546,7 @@ struct SystemResourcesView: View {
     private var memoryCard: some View {
         let automatic = memoryMB == 0
         let shown = automatic ? recommendedMB : Int(sliderMB)
-        return card(title: "Linux Memory", symbol: "memorychip.fill", colors: [.teal, .blue],
+        return card(title: "Linux Memory", symbol: "memorychip.fill",
                     value: automatic ? "Automatic" : Self.format(memoryMB)) {
             Toggle(isOn: Binding(get: { automatic }, set: { on in
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -723,7 +638,7 @@ struct SystemResourcesView: View {
 
     private var cpuCard: some View {
         let automatic = cores == 0
-        return card(title: "CPU Cores", symbol: "cpu.fill", colors: [.indigo, .purple],
+        return card(title: "CPU Cores", symbol: "cpu.fill",
                     value: automatic ? "Automatic · \(min(4, hostCores))" : "\(cores) of \(hostCores)") {
             HStack(spacing: 8) {
                 preset("Efficient", symbol: "leaf.fill", value: min(2, hostCores))
@@ -748,7 +663,7 @@ struct SystemResourcesView: View {
             .frame(maxWidth: .infinity, minHeight: 64)
             .foregroundColor(selected ? .white : .primary)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected ? AnyShapeStyle(LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Color(.tertiarySystemGroupedBackground))))
+                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(.tertiarySystemGroupedBackground))))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -757,7 +672,7 @@ struct SystemResourcesView: View {
     // MARK: Entitlements
 
     private var entitlementCard: some View {
-        card(title: "Memory Entitlements", symbol: "checkmark.shield.fill", colors: [.green, .mint], value: "") {
+        card(title: "Memory Entitlements", symbol: "checkmark.shield.fill", value: "") {
             entitlementRow("Increased Memory Limit", granted: entitlements.increased)
             entitlementRow("Extended Virtual Addressing", granted: entitlements.extended)
             Text(entitlements.increased || entitlements.extended
@@ -777,10 +692,10 @@ struct SystemResourcesView: View {
 
     // MARK: Helpers
 
-    private func card<Content: View>(title: String, symbol: String, colors: [Color], value: String, @ViewBuilder content: () -> Content) -> some View {
+    private func card<Content: View>(title: String, symbol: String, value: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                LRIconTile(symbol: symbol, colors: colors)
+                LRIconTile(symbol: symbol)
                 Text(title).font(.headline)
                 Spacer()
                 Text(value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary)
@@ -823,7 +738,7 @@ private struct MemoryRangeBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.red.opacity(0.25))
                 Capsule().fill(Color.orange.opacity(0.35)).frame(width: x(allowance ?? maximum))
-                Capsule().fill(Color.teal.opacity(0.55)).frame(width: x(recommended))
+                Capsule().fill(Color.accentColor.opacity(0.55)).frame(width: x(recommended))
                 Circle().fill(Color.white).frame(width: 10, height: 10).shadow(radius: 1).offset(x: x(value) - 5)
             }
         }
@@ -834,24 +749,24 @@ private struct MemoryRangeBar: View {
 }
 
 // MARK: - Shared settings design (GPU, Devices, File Sharing)
-// Cards in the style of CPU & Memory: gradient icon tile, headline, short
-// value, content, and long explanations folded into "More info".
+// One look everywhere: neutral icon tiles, a headline, a short value, and long
+// explanations folded into "More info". Colour means status or something to tap.
 struct LRIconTile: View {
-    let symbol: String; let colors: [Color]; var size: CGFloat = 34
+    let symbol: String; var tint: Color = .primary; var size: CGFloat = 34
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .fill(Color(.tertiarySystemFill))
             .frame(width: size, height: size)
-            .overlay(Image(systemName: symbol).font(.system(size: size * 0.47, weight: .semibold)).foregroundColor(.white))
+            .overlay(Image(systemName: symbol).font(.system(size: size * 0.45, weight: .medium)).foregroundColor(tint))
     }
 }
 struct LRCard<Content: View>: View {
-    let title: String; let symbol: String; let colors: [Color]; var value: String? = nil
+    let title: String; let symbol: String; var value: String? = nil
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                LRIconTile(symbol: symbol, colors: colors)
+                LRIconTile(symbol: symbol)
                 Text(title).font(.headline)
                 Spacer()
                 if let value { Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1) }
@@ -919,10 +834,10 @@ struct LRMoreInfo<Content: View>: View {
     }
 }
 struct LRNavRow: View {
-    let title: String; let subtitle: String?; let symbol: String; let colors: [Color]
+    let title: String; let subtitle: String?; let symbol: String
     var body: some View {
         HStack(spacing: 12) {
-            LRIconTile(symbol: symbol, colors: colors, size: 32)
+            LRIconTile(symbol: symbol, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
                 if let subtitle { Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(1) }
@@ -997,7 +912,7 @@ struct LRNavRow: View {
     static func parse(_ json: [String: Any]) -> Release {
         let tag = (json["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
         let title = json["name"] as? String ?? tag
-        // Release titles read "LinuxRunner 1.1.3 — Build 915".
+        // Release titles read "LinuxRunner 1.1.4 — Build 920".
         let build = title.range(of: #"[Bb]uild\s*(\d+)"#, options: .regularExpression).flatMap { Int(title[$0].filter(\.isNumber)) }
         let assets = json["assets"] as? [[String: Any]] ?? []
         let ipa = assets.first { ($0["name"] as? String ?? "").lowercased().hasSuffix(".ipa") }
@@ -1108,7 +1023,7 @@ struct UpdatesView: View {
     }
     private var statusCard: some View {
         VStack(spacing: 12) {
-            LRIconTile(symbol: statusSymbol, colors: statusColors, size: 60)
+            LRIconTile(symbol: statusSymbol, tint: statusColor, size: 60)
             Text(statusTitle).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
             Text(statusDetail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 24) {
@@ -1143,12 +1058,12 @@ struct UpdatesView: View {
         default: return "arrow.triangle.2.circlepath"
         }
     }
-    private var statusColors: [Color] {
+    private var statusColor: Color {
         switch updates.state {
-        case .available: return [.blue, .indigo]
-        case .upToDate: return [.green, .mint]
-        case .failed: return [.orange, .red]
-        default: return [.gray, .secondary]
+        case .available: return .accentColor
+        case .upToDate: return .green
+        case .failed: return .orange
+        default: return .secondary
         }
     }
     private var statusTitle: String {
@@ -1171,7 +1086,7 @@ struct UpdatesView: View {
     private func installCard(_ release: UpdateChecker.Release) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                LRIconTile(symbol: "shippingbox.fill", colors: [.blue, .cyan])
+                LRIconTile(symbol: "shippingbox.fill")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Install the Update").font(.headline)
                     if let size = release.ipaSize { Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)).font(.caption).foregroundStyle(.secondary) }

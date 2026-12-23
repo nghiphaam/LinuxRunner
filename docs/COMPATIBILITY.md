@@ -19,7 +19,7 @@ Debian 13 ARM64 and Arch Linux ARM are recommended for desktop applications. Alp
 | Enlightenment | Disabled: splash/black-screen startup problem | Available | Not qualified |
 | Wayfire | Experimental | Experimental; GPU path implemented | Not offered |
 | Hyprland | Not offered | Experimental, 8 GB RAM minimum; Metal recommended | Not offered |
-| KDE Plasma | Experimental X11 session | Current Plasma not validated | Not offered |
+| KDE Plasma | Experimental Wayland session (X11 as fallback) | Experimental Wayland session | Not offered |
 
 Hyprland's first launch can need **Retry**. LinuxRunner Desktop remains the fallback. Experimental Wayland support does not establish complete Wayland/KWin compatibility.
 

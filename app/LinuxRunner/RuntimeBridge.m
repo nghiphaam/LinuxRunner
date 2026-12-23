@@ -31,6 +31,7 @@ NSString *const LRSystemMemoryMBKey = @"LinuxRunnerSystem.memoryMB";
 #include <stdio.h>
 #include <time.h>
 #include "fs/netlink.h"
+#include "fs/fake-snapshot.h"
 #include <mach/mach.h>
 #include <archive.h>
 #include <archive_entry.h>
@@ -229,10 +230,16 @@ static NSError *lrError(int code, NSString *message) {
     return [NSError errorWithDomain:@"dev.linuxrunner.runtime" code:code
                           userInfo:@{NSLocalizedDescriptionKey:message}];
 }
+static NSString *LRActiveInstall;
+static BOOL LRInstallContinues;                // another step follows this one: no "complete" card yet
+static NSArray<NSString *> *LRInstallSteps;   // steps of the running install (main thread)
+static NSString *LRInstallKind = @"";          // "download" | "install" | "" for the current record
 static BOOL validRoot(NSString *name) {
     return name.length && ![name isEqual:@"."] && ![name isEqual:@".."] &&
         [name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\\0"]].location == NSNotFound;
 }
+
+static NSURL *LRKeptURL(NSString *root, NSString *suffix);
 
 @interface LRDeviceDiagnosticsController : UIViewController
 @property UILabel *details;
@@ -241,12 +248,36 @@ static BOOL validRoot(NSString *name) {
 @property UISwitch *autoStartSwitch;
 @end
 
+// environments.json and environment-install.json answer "which distribution is
+// this?", asked dozens of times per screen update. Parse a file again only when
+// it changed: every write replaces it atomically, so its inode, size or time does.
+static NSDictionary *LRCachedJSON(NSURL *url) {
+    static NSMutableDictionary<NSString *,NSArray *> *cache;static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[NSMutableDictionary new];});
+    struct stat st;NSString *path=url.path;
+    if(!path||stat(path.fileSystemRepresentation,&st))return nil;
+    NSString *stamp=[NSString stringWithFormat:@"%llu.%lld.%ld.%ld",(unsigned long long)st.st_ino,(long long)st.st_size,(long)st.st_mtimespec.tv_sec,(long)st.st_mtimespec.tv_nsec];
+    @synchronized(cache){
+        NSArray *entry=cache[path];if([entry[0] isEqual:stamp])return entry[1];
+        id object=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:url]?:[NSData data] options:0 error:nil];
+        if(![object isKindOfClass:NSDictionary.class]){[cache removeObjectForKey:path];return nil;}
+        cache[path]=@[stamp,object];return object;
+    }
+}
+
 @interface LRInstallProgress : NSObject <ProgressReporter>
 @property(copy) void (^progress)(double,NSString *);
 @property(copy) BOOL (^cancel)(void);
 @end
-@implementation LRInstallProgress
-- (void)updateProgress:(double)value message:(NSString *)message { if(self.progress)self.progress(value,message); }
+@implementation LRInstallProgress { CFAbsoluteTime _reported; }
+// The importer reports every file, thousands a second; each report redraws the
+// screen. Ten a second is as much as anyone can read. Only the importing
+// thread calls this.
+- (void)updateProgress:(double)value message:(NSString *)message {
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if(!self.progress||(value<1&&now-_reported<.1&&now>=_reported))return;
+    _reported=now;self.progress(value,message);
+}
 - (BOOL)shouldCancel { return self.cancel&&self.cancel(); }
 @end
 static int LRPackageProgress(void *context,size_t value,size_t total) { LRInstallProgress *reporter=(__bridge LRInstallProgress *)context;[reporter updateProgress:(double)value/MAX(total,1) message:@"Assembling verified packages"];return reporter.shouldCancel; }
@@ -385,7 +416,7 @@ static void LRCountBootFailure(NSString *root,NSString *reason,int threshold){
     [self logCategory:@"RECOVERY" event:@"safe mode cleared by the user"];
 }
 static NSString *LRActiveEnvironmentName(void){
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:LRRuntimeBridge.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(LRRuntimeBridge.catalogURL);
     for(NSDictionary *e in catalog[@"environments"])if([e[@"rootfsName"] isEqual:LRRuntimeBridge.activeRootName])return e[@"name"]?:e[@"distribution"];
     return LRRuntimeBridge.activeRootName;
 }
@@ -978,9 +1009,9 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 }
 + (NSString *)activeDistributionID {
     // Catalog identity is authoritative; no inference from a library name.
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
     for(NSDictionary *e in catalog[@"environments"])if([e[@"rootfsName"] isEqual:self.activeRootName])return e[@"distributionID"];
-    NSDictionary *installation=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]]?:[NSData data] options:0 error:nil];
+    NSDictionary *installation=LRCachedJSON([[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]);
     return installation[@"distributionID"];
 }
 // Debian family: Debian itself and Kali (Debian-based, apt, same packages).
@@ -993,7 +1024,7 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 + (BOOL)activeEnvironmentIsVoid { return [self.activeDistributionID isEqual:@"void"]; }
 // Ubuntu-based flavor installed on the Ubuntu base ("pop", "zorin"), or nil.
 + (NSString *)activeFlavor {
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
     for(NSDictionary *e in catalog[@"environments"])if([e[@"rootfsName"] isEqual:self.activeRootName]){NSString *f=e[@"flavor"];return [f isKindOfClass:NSString.class]&&f.length?f:nil;}
     return nil;
 }
@@ -1038,30 +1069,25 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 // Request policy only; session.sh independently probes the runtime cleanup
 // capability before allowing x11vnc to create shared capture buffers.
 + (BOOL)desktopSharedImagesEnabled {
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
-    NSDictionary *installation=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
+    NSDictionary *installation=LRCachedJSON([[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]);
     return LRDesktopSharedCaptureEnabled(NSUserDefaults.standardUserDefaults,self.activeRootName,catalog[@"environments"],installation);
 }
 + (BOOL)activeEnvironmentIsArch {
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
     for(NSDictionary *e in catalog[@"environments"])if([e[@"rootfsName"] isEqual:self.activeRootName])return [e[@"distributionID"] isEqual:@"arch"];
-    NSDictionary *installation=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]]?:[NSData data] options:0 error:nil];
+    NSDictionary *installation=LRCachedJSON([[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]);
     return [installation[@"distributionID"] isEqual:@"arch"];
 }
 + (BOOL)activeEnvironmentIsFedora {
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
     for(NSDictionary *e in catalog[@"environments"])if([e[@"rootfsName"] isEqual:self.activeRootName])return [e[@"distributionID"] isEqual:@"fedora"];
-    NSDictionary *installation=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]]?:[NSData data] options:0 error:nil];
+    NSDictionary *installation=LRCachedJSON([[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]);
     return [installation[@"distributionID"] isEqual:@"fedora"];
 }
 + (BOOL)activeEnvironmentIsSteamOS {
-    NSDictionary *installation=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]]?:[NSData data] options:0 error:nil];
+    NSDictionary *installation=LRCachedJSON([[self rootURL:self.activeRootName] URLByAppendingPathComponent:@"environment-install.json"]);
     return [installation[@"distributionID"] isEqual:@"steamos"];
-}
-+ (BOOL)importVerifiedEnvironment:(NSURL *)archive root:(NSString *)root sha256:(NSString *)sha256 progress:(void (^)(double,NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error {
-    if (environmentDeletionActive) { if (error) *error=lrError(EBUSY, @"Wait for distribution deletion to finish."); return NO; }
-    LRInstallProgress *reporter=[LRInstallProgress new];reporter.progress=progress;reporter.cancel=cancel;
-    return [Roots.instance importVerifiedRootFromArchive:archive name:root sha256:sha256 metadata:@{@"distributionID":@"debian",@"distribution":@"Debian GNU/Linux",@"version":@"13.7",@"packageManager":@"apt",@"defaultShell":@"/bin/bash"} error:error progressReporter:reporter];
 }
 struct LRSteamOSStage { __unsafe_unretained LRInstallProgress *reporter; double start, span; __unsafe_unretained NSString *message; };
 static bool LRSteamOSStageProgress(void *context, double fraction, const char *detail) {
@@ -1180,6 +1206,7 @@ static NSError *LRSteamOSError(int code, const char *message) {
             // removeItem unlinks directory symlinks; shared-folder targets are
             // never followed or removed. This is this root's exchange only.
             NSURL *exchange = [self exchangeURL:root];
+            for (NSString *suffix in @[@".swap", @"", @".partial", @".old"]) [NSFileManager.defaultManager removeItemAtURL:LRKeptURL(root, suffix) error:nil];
             NSError *cleanup = nil;
             if (![NSFileManager.defaultManager removeItemAtURL:exchange error:&cleanup] && cleanup.code != NSFileNoSuchFileError)
                 error = lrError(EIO, [@"The distribution was deleted, but its imported-file folder could not be removed: " stringByAppendingString:cleanup.localizedDescription]);
@@ -1766,8 +1793,11 @@ static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval tim
         NSURL *bridge=[[[self exchangeURL:self.activeRootName] URLByAppendingPathComponent:@".linuxrunner/gui"] URLByAppendingPathComponent:@"lr-plasma-bridge"];
         return [NSFileManager.defaultManager fileExistsAtPath:bridge.path];
     }
-    for (NSString *path in @[@"/usr/bin/startplasma-x11", @"/usr/bin/kwin_x11", @"/usr/bin/plasmashell"]) if (!LRReadGuestFile(path, 4).length) return NO;
-    return YES;
+    // Wayland (plasma-wayland.sh), or the X11 session of earlier installations.
+    if (!LRReadGuestFile(@"/usr/bin/plasmashell", 4).length) return NO;
+    for (NSArray<NSString *> *session in @[@[@"/usr/bin/startplasma-wayland", @"/usr/bin/kwin_wayland"], @[@"/usr/bin/startplasma-x11", @"/usr/bin/kwin_x11"]])
+        if (LRReadGuestFile(session[0], 4).length && LRReadGuestFile(session[1], 4).length) return YES;
+    return NO;
 }
 + (void)installXfce:(void (^)(NSString *stage))progress completion:(void (^)(NSError * _Nullable error))completion {
     [self runDesktopProfile:@"xfce" progress:progress completion:completion];
@@ -1880,6 +1910,169 @@ static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval tim
     }
     return nil;
 }
+// The guest's own answer, not the installation record: the user may upgrade.
++ (NSString *)activeUbuntuVersion {
+    if (!self.activeEnvironmentIsUbuntu || self.activeFlavor || !self.isRunning) return nil;
+    NSString *text = [[NSString alloc] initWithData:LRReadGuestFile(@"/etc/os-release", 8192) ?: [NSData data] encoding:NSUTF8StringEncoding];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        if (![line hasPrefix:@"VERSION=\""]) continue;   // VERSION="26.04.1 LTS (…)"
+        NSScanner *scanner = [NSScanner scannerWithString:[line substringFromIndex:9]]; NSString *version = nil;
+        [scanner scanCharactersFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789."] intoString:&version];
+        return version.length ? version : nil;
+    }
+    return nil;
+}
++ (BOOL)ubuntuUpgradeUnfinished {
+    if (!self.activeEnvironmentIsUbuntu || self.activeFlavor || !self.isRunning) return NO;
+    NSString *phase = [[NSString alloc] initWithData:LRReadGuestFile(@"/var/lib/linuxrunner/ubuntu-upgrade/phase", 64) ?: [NSData data] encoding:NSUTF8StringEncoding];
+    return [phase hasPrefix:@"installing"];
+}
++ (BOOL)ubuntuUpgradeAvailable { return [self.activeUbuntuVersion hasPrefix:@"24.04"] || self.ubuntuUpgradeUnfinished; }
++ (void)upgradeUbuntu:(void (^)(NSString *stage))progress completion:(void (^)(NSError * _Nullable error))completion {
+    void (^install)(void) = ^{
+        [self runSupportInstall:@[@"ubuntu-upgrade"] title:@"Upgrading to Ubuntu 26.04" progress:progress completion:completion];
+    };
+    if (self.ubuntuUpgradeUnfinished) { install(); return; }   // the copy was made before it began
+    // 1. Download everything (24.04 is unchanged). 2. Keep a copy. 3. Install.
+    LRInstallContinues = YES;
+    [self runSupportInstall:@[@"ubuntu-upgrade-prepare"] title:@"Upgrading to Ubuntu 26.04" progress:progress completion:^(NSError *error) {
+        LRInstallContinues = NO;
+        if (error) { completion(error); return; }
+        [self keepCopyOfActiveEnvironment:progress completion:^(NSError *failure) {
+            if (failure) { completion(failure); return; }
+            install();
+        }];
+    }];
+}
+
+// ---- The copy of a system kept by the upgrade ------------------------------
+// kept/<root> is a complete environment directory (data + meta.db) next to
+// roots/<root>. Going back exchanges the two in one step (fs/fake-snapshot.c),
+// so the upgraded system becomes the kept copy and nothing is lost.
+static NSURL *LRKeptDirectory(void) { return [ContainerURL() URLByAppendingPathComponent:@"kept" isDirectory:YES]; }
+static NSURL *LRKeptURL(NSString *root, NSString *suffix) {
+    NSCParameterAssert(validRoot(root));
+    return [LRKeptDirectory() URLByAppendingPathComponent:[root stringByAppendingString:suffix] isDirectory:!suffix.length];
+}
+static BOOL LRCompleteEnvironment(NSURL *directory) {
+    return [NSFileManager.defaultManager fileExistsAtPath:[directory URLByAppendingPathComponent:@"meta.db"].path] &&
+        [NSFileManager.defaultManager fileExistsAtPath:[directory URLByAppendingPathComponent:@"data"].path];
+}
++ (NSURL *)keptCopyURL:(NSString *)root { return LRKeptURL(root, @""); }
++ (NSDictionary<NSString *, id> *)keptCopy:(NSString *)root {
+    if (!validRoot(root)) return nil;
+    NSURL *kept = LRKeptURL(root, @"");
+    if (!LRCompleteEnvironment(kept)) return nil;
+    // /etc/os-release is a symbolic link, which is stored as a small file.
+    NSString *release = [NSString stringWithContentsOfFile:[kept URLByAppendingPathComponent:@"data/usr/lib/os-release"].path encoding:NSUTF8StringEncoding error:nil];
+    NSString *name = @"the previous system";
+    for (NSString *line in [release componentsSeparatedByString:@"\n"])
+        if ([line hasPrefix:@"PRETTY_NAME="]) name = [[line substringFromIndex:12] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\"' "]];
+    return @{@"name": name, @"swapRequested": @([NSFileManager.defaultManager fileExistsAtPath:LRKeptURL(root, @".swap").path])};
+}
+static bool LRKeepProgress(void *context, uint64_t entries) {
+    void (^report)(uint64_t) = (__bridge void (^)(uint64_t))context;
+    if (entries % 4096 == 0) report(entries);
+    return true;
+}
++ (void)keepCopyOfActiveEnvironment:(void (^)(NSString *stage))progress completion:(void (^)(NSError *))completion {
+    NSAssert(NSThread.isMainThread, @"starts on the main thread");
+    NSString *root = bootedRoot, *title = @"Upgrading to Ubuntu 26.04", *stage = @"Keeping a copy of Ubuntu 24.04";
+    if (LRActiveInstall) { completion(lrError(EBUSY, [NSString stringWithFormat:@"“%@” is already running. Wait for it to finish, then try again.", LRActiveInstall])); return; }
+    if (!root || !self.isRunning) { completion(lrError(ENODEV, @"Linux is not running. Restart LinuxRunner and try again.")); return; }
+    LRActiveInstall = title;
+    [self beginAwake:@"installation"];
+    progress(stage);
+    LRInstallSteps = @[stage]; LRInstallKind = @"";
+    NSDate *start = NSDate.date;
+    [self postInstall:title phase:@"running" stage:stage detail:@"" fraction:-1 elapsed:0 error:nil log:nil];
+    // iOS must not suspend the app while the file system is held for the copy.
+    __block UIBackgroundTaskIdentifier task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"keep-copy" expirationHandler:^{
+        [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
+    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSURL *partial = LRKeptURL(root, @".partial"), *old = LRKeptURL(root, @".old"), *kept = LRKeptURL(root, @"");
+        NSError *error = nil;
+        [files removeItemAtURL:partial error:nil]; [files removeItemAtURL:old error:nil];
+        if ([files createDirectoryAtURL:partial withIntermediateDirectories:YES attributes:nil error:&error]) {
+            // Two systems of several gigabytes do not belong in the iCloud backup.
+            [LRKeptDirectory() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+            void (^report)(uint64_t) = ^(uint64_t entries) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self postInstall:title phase:@"running" stage:stage detail:[NSString stringWithFormat:@"%llu files", entries] fraction:-1 elapsed:-start.timeIntervalSinceNow error:nil log:nil];
+                });
+            };
+            int code = fakefs_snapshot(partial.fileSystemRepresentation, "var/cache/apt/archives", LRKeepProgress, (__bridge void *)report);
+            if (code == 0) {
+                // The installation record travels with the system it describes.
+                NSURL *record = [[self rootURL:root] URLByAppendingPathComponent:@"environment-install.json"];
+                if ([files fileExistsAtPath:record.path] && ![files copyItemAtURL:record toURL:[partial URLByAppendingPathComponent:@"environment-install.json"] error:&error]) code = -EIO;
+            }
+            if (code == 0) {
+                if ([files fileExistsAtPath:kept.path]) [files moveItemAtURL:kept toURL:old error:&error];
+                if (!error && ![files moveItemAtURL:partial toURL:kept error:&error]) [files moveItemAtURL:old toURL:kept error:nil];
+                [files removeItemAtURL:LRKeptURL(root, @".swap") error:nil];
+            } else if (!error) {
+                error = lrError(-code, code == -ENOSPC ? @"There is not enough free storage to keep a copy of Ubuntu 24.04. Free some space and try again. Nothing was changed."
+                    : [NSString stringWithFormat:@"A copy of Ubuntu 24.04 could not be kept (%s), so the upgrade was not started. Nothing was changed.", strerror(-code)]);
+            }
+            [files removeItemAtURL:partial error:nil]; [files removeItemAtURL:old error:nil];
+        }
+        [self logCategory:@"SETUP" event:[NSString stringWithFormat:@"kept copy before upgrade: %@ seconds=%.1f", error.localizedDescription ?: @"made", -start.timeIntervalSinceNow]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LRActiveInstall = nil;
+            [self endAwake:@"installation"];
+            if (task != UIBackgroundTaskInvalid) { [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid; }
+            if (error) [self postInstall:title phase:@"failed" stage:stage detail:@"" fraction:-1 elapsed:-start.timeIntervalSinceNow error:error.localizedDescription log:nil];
+            completion(error);
+        });
+    });
+}
+static BOOL LREnvironmentMounted(NSString *root) { return [root isEqual:bootedRoot] || (bootAttempted && [root isEqual:LRRuntimeBridge.activeRootName]); }
+static BOOL LRExchangeKept(NSString *root) {
+    // First forget the request: interrupted here, nothing has happened yet.
+    [NSFileManager.defaultManager removeItemAtURL:LRKeptURL(root, @".swap") error:nil];
+    NSURL *live = [LRRuntimeBridge rootURL:root], *kept = LRKeptURL(root, @"");
+    if (!LRCompleteEnvironment(live) || !LRCompleteEnvironment(kept)) return NO;
+    int code = fakefs_exchange(live.fileSystemRepresentation, kept.fileSystemRepresentation);
+    // Measured on the other system; the next desktop start checks again.
+    if (code == 0) [NSFileManager.defaultManager removeItemAtURL:[[LRRuntimeBridge exchangeURL:root] URLByAppendingPathComponent:@".linuxrunner/gui/profile-check.result"] error:nil];
+    [LRRuntimeBridge logCategory:@"SETUP" event:[NSString stringWithFormat:@"exchange with kept copy: result=%d", code]];
+    return code == 0;
+}
++ (NSError *)requestKeptCopySwap:(BOOL)swap environment:(NSString *)root {
+    if (![self keptCopy:root]) return lrError(ENOENT, @"There is no kept copy of this system.");
+    if (LRActiveInstall || environmentDeletionActive) return lrError(EBUSY, @"Wait for the current operation to finish.");
+    NSURL *request = LRKeptURL(root, @".swap");
+    if (!swap) { [NSFileManager.defaultManager removeItemAtURL:request error:nil]; return nil; }
+    // A mounted system cannot be moved away under its own programs.
+    if (!LREnvironmentMounted(root)) return LRExchangeKept(root) ? nil : lrError(EIO, @"The two systems could not be exchanged. Both are unchanged.");
+    NSError *error = nil;
+    return [NSData.data writeToURL:request options:NSDataWritingAtomic error:&error] ? nil : error;
+}
++ (void)applyKeptCopySwapAtLaunch {
+    NSString *root = Roots.instance.defaultRoot;
+    if (!validRoot(root)) return;
+    if ([NSFileManager.defaultManager fileExistsAtPath:LRKeptURL(root, @".swap").path] && LRExchangeKept(root)) [self clearSafeMode];
+    // Left by a copy that was interrupted.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+        if (LRActiveInstall) return;
+        for (NSString *suffix in @[@".partial", @".old"]) [NSFileManager.defaultManager removeItemAtURL:LRKeptURL(root, suffix) error:nil];
+    });
+}
++ (void)deleteKeptCopy:(NSString *)root completion:(void (^)(NSError *))completion {
+    if (![self keptCopy:root]) { completion(nil); return; }
+    if (LRActiveInstall || environmentDeletionActive) { completion(lrError(EBUSY, @"Wait for the current operation to finish.")); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        // Renamed first: a half-deleted system is never offered as a copy.
+        NSError *error = nil; NSURL *old = LRKeptURL(root, @".old");
+        [NSFileManager.defaultManager removeItemAtURL:LRKeptURL(root, @".swap") error:nil];
+        [NSFileManager.defaultManager removeItemAtURL:old error:nil];
+        if ([NSFileManager.defaultManager moveItemAtURL:LRKeptURL(root, @"") toURL:old error:&error]) [NSFileManager.defaultManager removeItemAtURL:old error:&error];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
+    });
+}
 + (void)installGnome:(void (^)(NSString *stage))progress completion:(void (^)(NSError * _Nullable error))completion {
     [self runDesktopProfile:@"gnome" progress:progress completion:completion];
 }
@@ -1909,7 +2102,6 @@ static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval tim
 // start configures packages, and PROFILE_FAILURE category=…; apt writes its own
 // percentages (APT::Status-Fd) to apt-status. Nothing here invents a number.
 NSNotificationName const LRInstallProgressNotification = @"LRInstallProgressNotification";
-static NSString *LRActiveInstall;
 + (BOOL)installationRunning { return LRActiveInstall != nil; }
 static NSString *LRInstallFailureMessage(NSString *category, NSString *detail) {
     NSDictionary *advice = @{
@@ -1924,13 +2116,12 @@ static NSString *LRInstallFailureMessage(NSString *category, NSString *detail) {
         @"PACKAGE_MANAGER_STUCK": @"Linux first-start setup stopped making progress. Restart LinuxRunner and try again.",
         @"FILESYSTEM_ERROR": @"Linux could not write its files. Restart LinuxRunner and try again.",
         @"PLASMA_X11_UNAVAILABLE": @"These Arch repositories do not provide the Plasma X11 session required by LinuxRunner. Choose LinuxRunner Desktop. Wayland is not supported.",
+        @"UPGRADE_NOT_AVAILABLE": @"This upgrade cannot start here.",
         @"ACCOUNT_TOOL_BROKEN": @"The account tools were installed but do not run. Export the Open Desktop Report and send it.",
     };
     NSString *base = advice[category] ?: @"The installation failed.";
     return detail.length ? [NSString stringWithFormat:@"%@\n\nDetail: %@", base, detail] : base;
 }
-static NSArray<NSString *> *LRInstallSteps;   // steps of the running install (main thread)
-static NSString *LRInstallKind = @"";          // "download" | "install" | "" for the current record
 + (void)postInstall:(NSString *)title phase:(NSString *)phase stage:(NSString *)stage detail:(NSString *)detail fraction:(double)fraction elapsed:(NSTimeInterval)elapsed error:(NSString *)error log:(NSString *)log {
     NSMutableDictionary *info = [@{@"title": title, @"phase": phase, @"stage": stage ?: @"", @"detail": detail ?: @"", @"fraction": @(fraction), @"elapsed": @(elapsed),
                                    @"steps": LRInstallSteps ?: @[], @"kind": LRInstallKind ?: @""} mutableCopy];
@@ -2004,7 +2195,7 @@ static NSString *LRInstallKind = @"";          // "download" | "install" | "" fo
             [self endAwake:@"installation"];
             [self logCategory:@"SETUP" event:[NSString stringWithFormat:@"support install finished: %@ result=%@ stage=%@ category=%@ seconds=%.0f", title, result ?: @"none", stage ?: @"none", category ?: @"none", elapsed]];
             if ([result isEqual:@"0"]) {
-                [self postInstall:title phase:@"succeeded" stage:@"Installation complete" detail:@"" fraction:1 elapsed:elapsed error:nil log:nil];
+                if (!LRInstallContinues) [self postInstall:title phase:@"succeeded" stage:@"Installation complete" detail:@"" fraction:1 elapsed:elapsed error:nil log:nil];
                 completion(nil);
                 return;
             }
@@ -2205,7 +2396,7 @@ static void LRDesktopTraceAppend(NSString *line) {
         NSString *text=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding]?:@"non-UTF8 installer output omitted";
         entries[[@"debian-installer/" stringByAppendingString:name]]=[[self redactDiagnosticText:text application:NO] dataUsingEncoding:NSUTF8StringEncoding];
     }
-    NSDictionary *catalog=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:self.catalogURL]?:[NSData data] options:0 error:nil];
+    NSDictionary *catalog=LRCachedJSON(self.catalogURL);
     NSMutableArray *safeEnvironments=[NSMutableArray new];
     for(NSDictionary *item in catalog[@"environments"]){NSMutableDictionary *safe=[NSMutableDictionary new];for(NSString *key in @[@"id",@"distribution",@"distributionID",@"architecture",@"rootfsName",@"rootfsVersion",@"packageManager",@"lastBootedAt"]){if(item[key])safe[key]=item[key];}[safeEnvironments addObject:safe];}
     entries[@"environments.json"]=[NSJSONSerialization dataWithJSONObject:safeEnvironments options:NSJSONWritingPrettyPrinted error:nil];

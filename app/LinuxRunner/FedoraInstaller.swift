@@ -42,14 +42,17 @@ private final class FedoraCancellation: @unchecked Sendable {
 // byte ranges, and the final signed size and SHA-256 still govern publication.
 enum FedoraImageDownload {
     private static let chunkSize: Int64 = 4 * 1024 * 1024
+    private static let parallel = 4
 
     static func fetch(from source: URL, bytes: Int64, to partial: URL, distributionName: String = "Fedora",
-                      progress: @Sendable (Int64, Bool) -> Void) async throws {
+                      progress: @escaping @Sendable (Int64, Bool) -> Void) async throws {
         let fm = FileManager.default
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 120
+        // Segments share the connection's bandwidth: allow slow links the time.
+        configuration.timeoutIntervalForResource = 600
+        configuration.httpMaximumConnectionsPerHost = parallel
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
 
@@ -65,36 +68,61 @@ enum FedoraImageDownload {
 
         var offset = Int64(size)
         progress(offset, false)
-        while offset < bytes {
-            try Task.checkCancellation()
-            let end = min(offset + chunkSize, bytes) - 1
+        @Sendable func segment(at start: Int64) async throws -> (start: Int64, file: URL, whole: Bool) {
+            let end = min(start + chunkSize, bytes) - 1
             var request = URLRequest(url: source)
-            request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+            request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            let (file, response) = try await fetchRange(request, using: session, distributionName: distributionName) {
-                progress(offset, true)
-            }
-            defer { try? fm.removeItem(at: file) }
-            try Task.checkCancellation()
-            let length = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1)
-            if response.statusCode == 200, length == bytes {
-                // A mirror may ignore Range and serve the entire pinned image.
-                _ = try fm.replaceItemAt(partial, withItemAt: file)
-                progress(bytes, false)
-                return
-            }
+            let (file, response) = try await fetchRange(request, using: session, distributionName: distributionName) { progress(start, true) }
+            let length = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1)
+            // A mirror may ignore Range and serve the entire pinned image.
+            if response.statusCode == 200, length == bytes { return (start, file, true) }
             guard response.statusCode == 206,
-                  response.value(forHTTPHeaderField: "Content-Range") == "bytes \(offset)-\(end)/\(bytes)",
-                  length == end - offset + 1 else {
+                  response.value(forHTTPHeaderField: "Content-Range") == "bytes \(start)-\(end)/\(bytes)",
+                  length == end - start + 1 else {
+                try? fm.removeItem(at: file)
                 throw FedoraInstallError.failure("The \(distributionName) server returned an invalid download segment (HTTP \(response.statusCode)). Tap Try Again to resume.")
             }
+            return (start, file, false)
+        }
+        // Segments finish in any order; the file only ever grows by the next one,
+        // so an interrupted download still resumes from its length.
+        func append(_ file: URL) throws {
             let output = try FileHandle(forWritingTo: partial)
-            defer { try? output.close() }
+            defer { try? output.close(); try? fm.removeItem(at: file) }
             try output.seek(toOffset: UInt64(offset))
             try output.write(contentsOf: Data(contentsOf: file))
-            try output.close()
-            offset = end + 1
+            offset = min(offset + chunkSize, bytes)
             progress(offset, false)
+        }
+        guard offset < bytes else { return }
+        // The first segment alone shows whether this server honours ranges.
+        let first = try await segment(at: offset)
+        if first.whole {
+            _ = try fm.replaceItemAt(partial, withItemAt: first.file)
+            progress(bytes, false)
+            return
+        }
+        try append(first.file)
+        var waiting: [Int64: URL] = [:]
+        defer { for file in waiting.values { try? fm.removeItem(at: file) } }
+        try await withThrowingTaskGroup(of: (start: Int64, file: URL, whole: Bool).self) { group in
+            var next = offset
+            func start() {
+                guard next < bytes else { return }
+                let position = next; next += chunkSize
+                group.addTask { try await segment(at: position) }
+            }
+            for _ in 0..<parallel { start() }
+            while let done = try await group.next() {
+                guard !done.whole else {
+                    try? fm.removeItem(at: done.file)
+                    throw FedoraInstallError.failure("The \(distributionName) server stopped serving download segments. Tap Try Again to resume.")
+                }
+                waiting[done.start] = done.file
+                while let file = waiting.removeValue(forKey: offset) { try append(file) }
+                start()
+            }
         }
     }
 

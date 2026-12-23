@@ -23,9 +23,7 @@ union arm64_vreg {
 static_assert(sizeof(union arm64_vreg) == 16, "arm64_vreg size");
 
 struct cpu_state {
-    struct mmu *mmu;
-    long cycle;
-
+    // First, so that a gadget indexes the registers from _cpu itself.
     // 31 general-purpose 64-bit registers (X0-X30)
     // X30 is the link register (LR)
     // Note: X31 reads as zero (ZR) or stack pointer (SP) depending on context
@@ -44,6 +42,9 @@ struct cpu_state {
 
     // Program counter
     uint64_t pc;
+
+    struct mmu *mmu;
+    long cycle;
 
     // PSTATE (Process State) - condition flags
     // These are the NZCV flags from the CPSR

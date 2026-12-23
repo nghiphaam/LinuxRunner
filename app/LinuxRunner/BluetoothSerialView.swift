@@ -16,8 +16,7 @@ struct BluetoothSerialView: View {
         List {
             Section {
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LinearGradient(colors: [.cyan, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 40, height: 40)
-                        .overlay(Image(systemName: "dot.radiowaves.left.and.right").foregroundColor(.white))
+                    LRIconTile(symbol: "dot.radiowaves.left.and.right", size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Bluetooth Serial").font(.headline)
                         Text(stateText).font(.caption).foregroundColor(state == "poweredOn" ? .secondary : .orange)
@@ -155,8 +154,7 @@ struct USBSerialView: View {
         List {
             Section {
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LinearGradient(colors: [.orange, .red], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 40, height: 40)
-                        .overlay(Image(systemName: "cable.connector").foregroundColor(.white))
+                    LRIconTile(symbol: "cable.connector", size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("USB Serial Adapter").font(.headline)
                         Text(links.isEmpty ? "No adapter connected" : "\(links.count) connected").font(.caption).foregroundColor(.secondary)

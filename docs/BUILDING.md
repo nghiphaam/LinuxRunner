@@ -1,6 +1,6 @@
 # Building LinuxRunner
 
-Most users install the IPA. These instructions build the **LinuxRunner** scheme in `iSH.xcodeproj`, preserving version **1.1.1**, build **905** and bundle identifier `dev.linuxrunner.app`.
+Most users install the IPA. These instructions build the **LinuxRunner** scheme in `iSH.xcodeproj`, preserving version **1.1.4**, build **920** and bundle identifier `dev.linuxrunner.app`.
 
 ## Tool Requirements
 
@@ -13,7 +13,7 @@ git submodule update --init --recursive --checkout -- deps/libapps deps/libarchi
 scripts/bootstrap-macos.sh
 ```
 
-Once published, select the approved `v1.1.1` revision when reproducing this release. Until then the public repository may still contain the previous version; do not replace a newer local checkout with it. The inherited `deps/linux` gitlink is optional and not used to boot a kernel in the app.
+Once published, select the approved `v1.1.4` revision when reproducing this release. Until then the public repository may still contain the previous version; do not replace a newer local checkout with it. The inherited `deps/linux` gitlink is optional and not used to boot a kernel in the app.
 
 ## Interpreter / Software Variant
 

@@ -119,36 +119,33 @@ _addr   .req x7    // Changed from x3/x4 to x7 to avoid conflict with guest low 
 9:
     .endif
 #endif
-    // Cross-page check: if page offset > (0x1000 - access_size), need special handling
-    and w8, w7, #0xfff
-    cmp x8, #(0x1000-(\size/8))
-    .ifc \type,read
-        b.hi crosspage_load_\id
+    // One lookup answers "same page", "right page" and "still current":
+    // x8 is the page of the access's LAST byte, the entry is the one of its
+    // first byte. An access that crosses into the next page cannot match (two
+    // neighbouring pages never share an index, see TLB_INDEX) and takes the
+    // miss path, which tells the cases apart.
+    .if (\size/8) > 1
+        add x8, x7, #((\size/8)-1)
+        and x8, x8, #0xfffffffffffff000
     .else
-        b.hi crosspage_write_prep_\id
+        and x8, x7, #0xfffffffffffff000
     .endif
 
-    // Extract page-aligned address (48-bit address space, clear low 12 bits)
-    and x8, x7, #0xfffffffffffff000
+    // TLB_INDEX: (addr >> 12) + (addr >> 25), low 13 bits; entries are 32 bytes
+    lsr x9, x7, #12
+    add x9, x9, x7, lsr #25
+    ubfiz x9, x9, #5, #13
+    add x9, x9, _tlb
     .ifc \type,write
         str x8, [_tlb, #(-TLB_entries+TLB_dirty_page)]
     .endif
-
-    // TLB index calculation: (addr >> 12) ^ (addr >> 26) masked to TLB_SIZE-1
-    ubfx x9, x7, #12, #13       // (addr >> 12) & 0x1fff (TLB_BITS=13)
-    eor x9, x9, x7, lsr #25    // XOR with (addr >> 25) = (addr >> (12+13))
-    and w9, w9, #0x1fff          // mask to TLB_SIZE-1
-    lsl x9, x9, #5
-    add x9, x9, _tlb
 
     .ifc \type,read
         ldr x10, [x9, #TLB_ENTRY_page]
     .else
         ldr x10, [x9, #TLB_ENTRY_page_if_writable]
     .endif
-
     cmp x8, x10
-    b.ne handle_miss_\id
 
     // Coherence check: this cached entry's host pointer is only valid while
     // mmu->changes still equals the generation captured when it was filled.
@@ -156,13 +153,11 @@ _addr   .req x7    // Changed from x3/x4 to x7 to avoid conflict with guest low 
     // advanced and data_minus_addr points at the stale host backing — treat
     // it as a miss and re-translate. Fixes JSC reading a null methodTable /
     // stale Structure after a concurrent GC/allocator remap.
-    ldr x10, [x9, #TLB_ENTRY_gen]
+    ldp x10, x9, [x9, #TLB_ENTRY_data_minus_addr]   // data_minus_addr, gen
     ldr x8, [_tlb, #(-TLB_entries+TLB_mmu)]
     ldr x8, [x8, #MMU_changes]
-    cmp x10, x8
+    ccmp x9, x8, #0, eq
     b.ne handle_miss_\id
-
-    ldr x10, [x9, #TLB_ENTRY_data_minus_addr]
 
     // NOTE: segfault_addr is NOT stored here for performance.
     // On JIT crash (stale TLB SIGSEGV), crash_handler reconstructs
@@ -173,6 +168,15 @@ back_\id:
 
 .macro \type\()_bullshit size, id
 handle_miss_\id :
+    .if (\size/8) > 1
+        and w8, w7, #0xfff
+        cmp w8, #(0x1000-(\size/8))
+        .ifc \type,read
+            b.hi crosspage_load_\id
+        .else
+            b.hi crosspage_write_prep_\id
+        .endif
+    .endif
     bl NAME(handle_\type\()_miss)
     cbz x0, segfault_\type\()_\id
     mov _addr, x0
@@ -238,10 +242,9 @@ watch_hit_\id :
     b.hi crosspage_write_prep_\id
     and x8, x7, #0xfffffffffffff000
     str x8, [_tlb, #(-TLB_entries+TLB_dirty_page)]
-    ubfx x9, x7, #12, #13
-    eor x9, x9, x7, lsr #25
-    and w9, w9, #0x1fff
-    lsl x9, x9, #5
+    lsr x9, x7, #12
+    add x9, x9, x7, lsr #25
+    ubfiz x9, x9, #5, #13
     add x9, x9, _tlb
     ldr x10, [x9, #TLB_ENTRY_page_if_writable]
     cmp x8, x10

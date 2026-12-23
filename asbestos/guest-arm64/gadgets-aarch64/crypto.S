@@ -18,8 +18,7 @@
  * Native AESE does XOR(Vd,Vn) then SubBytes+ShiftRows in one instruction
  */
 .gadget aese
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -43,8 +42,7 @@
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget aesd
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -67,8 +65,7 @@
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget aesmc
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -90,8 +87,7 @@
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget aesimc
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -115,8 +111,7 @@
 // SHA1H Sd, Sn - SHA1 fixed rotate
 // Code stream: [gadget addr][rd | rn<<8]
 .gadget sha1h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -142,8 +137,7 @@
 // SHA1C Qd, Sn, Vm.4S - SHA1 hash update (Choose)
 // Code stream: [gadget addr][rd | rn<<8 | rm<<16]
 .gadget sha1c
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -165,8 +159,7 @@
 
 // SHA1M Qd, Sn, Vm.4S - SHA1 hash update (Majority)
 .gadget sha1m
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -188,8 +181,7 @@
 
 // SHA1P Qd, Sn, Vm.4S - SHA1 hash update (Parity)
 .gadget sha1p
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -211,8 +203,7 @@
 
 // SHA1SU0 Vd.4S, Vn.4S, Vm.4S - SHA1 schedule update 0
 .gadget sha1su0
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -234,8 +225,7 @@
 
 // SHA1SU1 Vd.4S, Vn.4S - SHA1 schedule update 1
 .gadget sha1su1
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -258,8 +248,7 @@
 
 // SHA256H Qd, Qn, Vm.4S
 .gadget sha256h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -281,8 +270,7 @@
 
 // SHA256H2 Qd, Qn, Vm.4S
 .gadget sha256h2
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -304,8 +292,7 @@
 
 // SHA256SU0 Vd.4S, Vn.4S
 .gadget sha256su0
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -324,8 +311,7 @@
 
 // SHA256SU1 Vd.4S, Vn.4S, Vm.4S
 .gadget sha256su1
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -350,8 +336,7 @@
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget sha512su0
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -378,8 +363,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sha512su1
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -409,8 +393,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sha512h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -440,8 +423,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sha512h2
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -471,8 +453,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | ra<<24]
  */
 .gadget eor3
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -514,8 +495,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sm3partw1
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -554,8 +534,7 @@
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget sm4e
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -591,8 +570,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sve_eor_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -631,8 +609,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | imm<<16]
  */
 .gadget sve_xar_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -672,8 +649,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | Q<<24 | size<<26]
  */
 .gadget pmull
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -721,55 +697,45 @@
  *
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | len<<24 | Q<<28]
  */
-.gadget tbl
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
+.macro table_lookup name
+.gadget \name
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn (first table register)
     ubfx x11, x8, #16, #5   // rm (indices)
-    ubfx x20, x8, #24, #3   // len (0-3 means 1-4 registers)
-    ubfx x21, x8, #28, #1   // Q (0=8B, 1=16B)
-
-    add x12, _cpu, #CPU_fp
-
-    // Save callee-saved registers
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    // Recalculate from saved x8 (clobbered by saves)
-    and x19, x8, #0x1f       // rd
-    ubfx x20, x8, #8, #5     // rn
-    ubfx x21, x8, #16, #5    // rm
-    ubfx x22, x8, #24, #3    // len
-    ubfx x23, x8, #28, #1    // Q
-
-    save_c
-    // tbl_helper(rd_ptr, rn_ptr, rm_ptr, len, Q, fp_base)
-    lsl x0, x19, #4
-    add x0, x12, x0         // rd_ptr
-    lsl x1, x20, #4
-    add x1, x12, x1         // rn_ptr (table start)
-    lsl x2, x21, #4
-    add x2, x12, x2         // rm_ptr (indices)
-    mov w3, w22             // len
-    mov w4, w23             // Q
-    mov x5, x12             // fp_base (for register wrap)
-    bl NAME(tbl_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-
+    ubfx x12, x8, #24, #2   // len (0-3 means 1-4 registers)
+    add x13, _cpu, #CPU_fp
+    ldr q5, [x13, x11, lsl #4]
+    .ifc \name,tbx
+        ldr q4, [x13, x9, lsl #4]
+    .endif
+    ldr q0, [x13, x10, lsl #4]
+    cbnz w12, 1f
+    \name v4.16b, {v0.16b}, v5.16b
+    b 9f
+1:  add w10, w10, #1        // table registers wrap from V31 to V0
+    and w10, w10, #0x1f
+    ldr q1, [x13, x10, lsl #4]
+    cmp w12, #2
+    b.hs 2f
+    \name v4.16b, {v0.16b, v1.16b}, v5.16b
+    b 9f
+2:  add w10, w10, #1
+    and w10, w10, #0x1f
+    ldr q2, [x13, x10, lsl #4]
+    b.hi 3f
+    \name v4.16b, {v0.16b, v1.16b, v2.16b}, v5.16b
+    b 9f
+3:  add w10, w10, #1
+    and w10, w10, #0x1f
+    ldr q3, [x13, x10, lsl #4]
+    \name v4.16b, {v0.16b, v1.16b, v2.16b, v3.16b}, v5.16b
+9:  tbnz x8, #28, 1f
+    mov v4.8b, v4.8b        // 64-bit form: clears the upper half
+1:  str q4, [x13, x9, lsl #4]
     gret
+.endm
+table_lookup tbl
 
 /*
  * TBX - Table lookup with extend
@@ -778,52 +744,4 @@
  *
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | len<<24 | Q<<28]
  */
-.gadget tbx
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn (first table register)
-    ubfx x11, x8, #16, #5   // rm (indices)
-    ubfx x20, x8, #24, #3   // len (0-3 means 1-4 registers)
-    ubfx x21, x8, #28, #1   // Q (0=8B, 1=16B)
-
-    add x12, _cpu, #CPU_fp
-
-    // Save callee-saved registers
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    // Recalculate from saved x8 (clobbered by saves)
-    and x19, x8, #0x1f       // rd
-    ubfx x20, x8, #8, #5     // rn
-    ubfx x21, x8, #16, #5    // rm
-    ubfx x22, x8, #24, #3    // len
-    ubfx x23, x8, #28, #1    // Q
-
-    save_c
-    // tbx_helper(rd_ptr, rn_ptr, rm_ptr, len, Q, fp_base)
-    lsl x0, x19, #4
-    add x0, x12, x0         // rd_ptr
-    lsl x1, x20, #4
-    add x1, x12, x1         // rn_ptr (table start)
-    lsl x2, x21, #4
-    add x2, x12, x2         // rm_ptr (indices)
-    mov w3, w22             // len
-    mov w4, w23             // Q
-    mov x5, x12             // fp_base (for register wrap)
-    bl NAME(tbx_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-
-    gret
+table_lookup tbx

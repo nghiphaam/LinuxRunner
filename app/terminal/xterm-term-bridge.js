@@ -96,6 +96,8 @@
     let oldProps = {};
     let xtermAppActive = null;
     let selectionAnchor = null;
+    let unparsedBytes = 0;
+    let streaming = false, streamStart = 0, streamBytes = 0, streamTimer;
 
     // ── Terminal setup ────────────────────────────────────────────────────────
     const term = new Terminal({
@@ -181,11 +183,24 @@
     }
 
     window.exports = {
+        // Resolves at once while the parser keeps up, otherwise when this data
+        // has been parsed: the native side sends the next piece only then, so
+        // a flood of output slows the program down instead of queueing here
+        // (Ctrl-C then takes effect at once). Timers of a hidden page are
+        // throttled by WebKit; there only a very large backlog waits.
         write(data) {
             const bytes = typeof data === 'string' ? latin1StringToBytes(data) : new Uint8Array(data);
-            term.write(bytes, scheduleScrollSync);
-            if (bytes.includes(0x1b))
-                syncApplicationCursor();
+            const escape = bytes.includes(0x1b);
+            unparsedBytes += bytes.length;
+            noteOutput(bytes.length);
+            const parsed = new Promise((resolve) => term.write(bytes, () => {
+                unparsedBytes -= bytes.length;
+                if (escape)
+                    syncApplicationCursor();
+                scheduleScrollSync();
+                resolve();
+            }));
+            return unparsedBytes > (document.hidden ? 8 << 20 : 256 << 10) ? parsed : undefined;
         },
         getSize() {
             return [term.cols, term.rows];
@@ -311,11 +326,34 @@
         terminalElement.addEventListener('blur', () => native.syncFocus());
     }
 
+    // Ligatures are looked up for every drawn row. While output is streaming
+    // nobody reads them: leave them out and redraw once when it settles.
+    function noteOutput(size) {
+        const now = performance.now();
+        if (now - streamStart > 250) {
+            streamStart = now;
+            streamBytes = 0;
+        }
+        streamBytes += size;
+        if (streamBytes < 32768) // a screenful now and then (top, an editor) is not a stream
+            return;
+        streaming = true;
+        clearTimeout(streamTimer);
+        streamTimer = setTimeout(() => {
+            streaming = false;
+            term.refresh(0, term.rows - 1);
+        }, 300);
+    }
+
     function installLigatures() {
+        const register = term.registerCharacterJoiner.bind(term);
+        term.registerCharacterJoiner = (joiner) => register((text) => streaming ? [] : joiner(text));
         try {
             term.loadAddon(new LigaturesAddon());
         } catch (error) {
             native.log(`terminal ligatures addon failed: ${error?.stack || error}`);
+        } finally {
+            delete term.registerCharacterJoiner;
         }
     }
 

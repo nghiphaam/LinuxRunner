@@ -83,13 +83,23 @@
       "mode": "0644"
     },
     {
+      "name": "clip-bridge.c",
+      "sha256": "3dd6541a5f9cb191a212ebf8ad2a609aa1336f1fd09688bb6dd7babc071b3219",
+      "mode": "0644"
+    },
+    {
+      "name": "clipboard-session.sh",
+      "sha256": "847ed312c9c8521fd8ffcb859751c397753d833b42c122eaf1695f08f7885cd4",
+      "mode": "0755"
+    },
+    {
       "name": "deb-extract.py",
       "sha256": "a6f2aeef768ad0cc68b93269ae90f2e63674cfcb9daf9a22eba3130c926d4750",
       "mode": "0644"
     },
     {
       "name": "desktop-components.sh",
-      "sha256": "918d6c7d32442558ae069a0ef651730dc2559b0e1f32209e726135a03fcbcbc1",
+      "sha256": "e04ac056d518468d0cc9b7e339027b1c471b558db44950d9b6d0b40c9dd05c5b",
       "mode": "0755"
     },
     {
@@ -99,7 +109,7 @@
     },
     {
       "name": "desktop-env.sh",
-      "sha256": "6e3f1198ca9ecc4699a3252ecaa4dd574eec357b6c735fe73a2a40fc7ff04484",
+      "sha256": "535e68c8a5b8c814a2c0c43f5e8f87097f44b1f137430dad8f1c8596a5f0f52c",
       "mode": "0755"
     },
     {
@@ -129,7 +139,7 @@
     },
     {
       "name": "desktop-profile.sh",
-      "sha256": "ffe397054aa071ee91d7dfb43139388954ad5e0c346b17d85f15cc317512a5e3",
+      "sha256": "9ba0c7bef64d66dfed0ec7d5289eb6cb827c2ff11a605466c428588a450cca9d",
       "mode": "0755"
     },
     {
@@ -180,6 +190,11 @@
     {
       "name": "gnome-root-session.sh",
       "sha256": "8d23d40816acce8a6bcc90fc7ff4f9febe8a6ba626162225d30b13956e16ce56",
+      "mode": "0755"
+    },
+    {
+      "name": "gnome-wayland.sh",
+      "sha256": "60a999ec5166f9c3e7253162c8293f94585584c65b59ce4a0597c8fa8253312a",
       "mode": "0755"
     },
     {
@@ -429,7 +444,7 @@
     },
     {
       "name": "installer-run.sh",
-      "sha256": "ffd795b1186fcd25345ebf3c0e0eaf97c81978435f888a7373258742d0c42cae",
+      "sha256": "75be6074ef5e9ab5407d19f91b9e47ae914f9c211e797bd00746f9f14165943a",
       "mode": "0755"
     },
     {
@@ -558,8 +573,18 @@
       "mode": "0644"
     },
     {
+      "name": "plasma-defaults.sh",
+      "sha256": "fe8566b5e66a9e8f4c9b3d7ae49b9d310976719b52dd63cc61f0f229d6191a69",
+      "mode": "0755"
+    },
+    {
       "name": "plasma-session.sh",
-      "sha256": "d56bb8ce1afe0caac542337b74466b69987fde021f6e97552e8fa3aab4cf5c01",
+      "sha256": "3548fc84d68903f7c4aaac45e2bffbcb2e71decd0a30660ede07f37a48b53fa3",
+      "mode": "0755"
+    },
+    {
+      "name": "plasma-wayland.sh",
+      "sha256": "44ab59f82591de034646af210c8498d9e2cd5e30c986f1c226bc7e5a6491f182",
       "mode": "0755"
     },
     {
@@ -588,8 +613,23 @@
       "mode": "0755"
     },
     {
+      "name": "session-wait.arm64",
+      "sha256": "4834c0cfe9c875f1f04e542a07d1e0d3151c81ece6b6f3c99b7f31b721928a73",
+      "mode": "0755"
+    },
+    {
+      "name": "session-wait.c",
+      "sha256": "f4d828bb9970426e68811878cdacbc962e205d4e87feafdb164df81ec52e83b2",
+      "mode": "0644"
+    },
+    {
+      "name": "session-wait.sh",
+      "sha256": "50f9278bdad816357020b1c7244af720fa7ad74d7bcce09f526e55bf4f46346e",
+      "mode": "0755"
+    },
+    {
       "name": "session.sh",
-      "sha256": "1a0c69d576665379da8a94d71dc56654efc5b88b8bcae41e283601f6d36ecb41",
+      "sha256": "40a03a657a2dcd73de4140811d6ccd1cbcdf6c79513f4185c748d81f03411aab",
       "mode": "0755"
     },
     {
@@ -653,6 +693,11 @@
       "mode": "0644"
     },
     {
+      "name": "upgrade-ubuntu.sh",
+      "sha256": "93ade14d71cf7b1181def25987a41fa6f5bc60fb83ebbc5929de120f602ad70f",
+      "mode": "0755"
+    },
+    {
       "name": "waybar-config.jsonc",
       "sha256": "20a56dd60d2cfeaadbe075992f86e504801a2ef1293ac912413c1270b422b119",
       "mode": "0644"
@@ -670,6 +715,11 @@
     {
       "name": "wayfire-shell-configure.sh",
       "sha256": "44577fc918b96948cb48299853d550827771983f85350e52bd71a2f34f5f7346",
+      "mode": "0755"
+    },
+    {
+      "name": "wayland-native.sh",
+      "sha256": "e0133a3b00501e7ff3a205dee5160da095cf3c4d7cf600a30785974f2916db6b",
       "mode": "0755"
     },
     {

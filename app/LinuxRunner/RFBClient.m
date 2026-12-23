@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <netinet/tcp.h>
 #include <time.h>
+#include <math.h>
 #include <os/lock.h>
 static double LRTransportClock(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 @implementation LRRFBClient {
@@ -26,7 +27,7 @@ static double LRTransportClock(void){struct timespec t;clock_gettime(CLOCK_MONOT
     os_unfair_lock _motionLock; // guards _openMotion
     NSMutableData *_openMotion; // newest queued, unwritten pure-motion pointer packet
     uint8_t _lastButtons; // button mask of the last queued pointer packet
-    _Atomic uint64_t _coalescedMotion;
+    _Atomic uint64_t _coalescedMotion, _lastInputNS;
     NSMutableData *_pixels,*_raw;
     uint8_t _readBuffer[65536]; size_t _readOffset,_readCount;
     uint64_t _frames,_bytes;
@@ -140,6 +141,13 @@ static double LRTransportClock(void){struct timespec t;clock_gettime(CLOCK_MONOT
     return [self write:format count:sizeof format]&&[self write:encodings count:sizeof encodings];
 }
 - (uint64_t)receivedBytes {return __atomic_load_n(&_bytes,__ATOMIC_RELAXED);}
+- (void)screenWidth:(uint16_t *)width height:(uint16_t *)height {
+    *width=__atomic_load_n(&_width,__ATOMIC_RELAXED);*height=__atomic_load_n(&_height,__ATOMIC_RELAXED);
+}
+- (double)secondsSinceInput {
+    uint64_t at=atomic_load_explicit(&_lastInputNS,memory_order_relaxed);
+    return at?LRTransportClock()-at*1e-9:HUGE_VAL;
+}
 - (BOOL)requestFullUpdate {return atomic_load(&_ready)&&!atomic_load(&_stopped)&&[self request:NO];}
 - (BOOL)request:(BOOL)incremental {
     uint16_t w=_width,h=_height;
@@ -294,6 +302,7 @@ static double LRTransportClock(void){struct timespec t;clock_gettime(CLOCK_MONOT
 // packet is queued, so updates never cross button, key or other events.
 - (void)enqueue:(NSData *)data keySymbols:(BOOL)keySymbols motion:(BOOL)motion {
     if(!data.length||!atomic_load(&_ready)||atomic_load(&_stopped))return;
+    atomic_store_explicit(&_lastInputNS,(uint64_t)(LRTransportClock()*1e9),memory_order_relaxed);
     const size_t limit=128*1024;
     BOOL slotsFull=atomic_fetch_add(&_pending,1)>=128;
     if(slotsFull){atomic_fetch_sub(&_pending,1);[self fail:@"Input queue limit exceeded; close/relaunch the display."];[self stop];return;}
@@ -363,6 +372,7 @@ static double LRTransportClock(void){struct timespec t;clock_gettime(CLOCK_MONOT
     // RFB pointer positions are absolute: replacing an unwritten move with the
     // same button mask keeps the final position and drops only stale samples.
     // Button transitions (press, release, wheel) are never opened or replaced.
+    atomic_store_explicit(&_lastInputNS,(uint64_t)(LRTransportClock()*1e9),memory_order_relaxed);
     os_unfair_lock_lock(&_motionLock);NSMutableData *open=_openMotion;
     BOOL transition=buttons!=_lastButtons;_lastButtons=buttons;
     if(!transition&&open){memcpy(open.mutableBytes,data,sizeof data);os_unfair_lock_unlock(&_motionLock);atomic_fetch_add(&_coalescedMotion,1);return;}

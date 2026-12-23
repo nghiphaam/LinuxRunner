@@ -112,6 +112,11 @@ import Darwin
                 }
             }
         }
+        // Ubuntu can be upgraded in place; show the release that is running.
+        if let version = LRRuntimeBridge.activeUbuntuVersion(),
+           let index = environments.firstIndex(where: { $0.rootfsName == LRRuntimeBridge.activeRootName() }), environments[index].rootfsVersion != version {
+            environments[index].rootfsVersion = version; try? persist()
+        }
         logs = LRRuntimeBridge.logLines()
         // A rootfs can contain hundreds of thousands of files. Its storage
         // accounting must not compete with an interactive Linux GUI.
@@ -272,6 +277,134 @@ private struct SetPasswordSheet: View {
                 }.disabled(password.isEmpty || password != confirmation || working != nil) }
             }
         }.navigationViewStyle(.stack)
+    }
+}
+
+/// What the upgrade section has to offer. Read when the section is created: it
+/// is empty until then, and SwiftUI does not call onAppear for an empty view.
+private final class UbuntuUpgradeModel: ObservableObject {
+    @Published var available = false
+    @Published var unfinished = false
+    @Published var kept: String?          // "Ubuntu 24.04.4 LTS"
+    @Published var swapRequested = false
+    init(root: String, active: Bool) { refresh(root: root, active: active) }
+    func refresh(root: String, active: Bool) {
+        available = active && LRRuntimeBridge.ubuntuUpgradeAvailable()
+        unfinished = active && LRRuntimeBridge.ubuntuUpgradeUnfinished()
+        let copy = LRRuntimeBridge.keptCopy(root)
+        kept = copy?["name"] as? String; swapRequested = copy?["swapRequested"] as? Bool == true
+    }
+}
+
+/// Ubuntu 24.04 LTS to 26.04 LTS, and the way back. Shown only where one of
+/// them applies. Progress is the app's usual installation card.
+private struct UbuntuUpgradeSection: View {
+    let root: String
+    let active: Bool
+    let finished: () -> Void
+    @StateObject private var model: UbuntuUpgradeModel
+    @State private var question: Question?
+    @State private var running = false
+    @State private var stage = ""
+    @State private var result: String?
+    @State private var failed = false
+    private enum Question: String, Identifiable { case upgrade, goBack, delete; var id: String { rawValue } }
+    private var available: Bool { model.available }
+    private var unfinished: Bool { model.unfinished }
+    private var kept: String? { model.kept }
+    private var swapRequested: Bool { model.swapRequested }
+    init(root: String, active: Bool, finished: @escaping () -> Void) {
+        self.root = root; self.active = active; self.finished = finished
+        _model = StateObject(wrappedValue: UbuntuUpgradeModel(root: root, active: active))
+    }
+    var body: some View {
+        Group {
+            if available || running || kept != nil || result != nil {
+                Section {
+                    if running {
+                        HStack(spacing: 10) { ProgressView(); Text(stage).font(.subheadline) }
+                    } else if swapRequested, let kept {
+                        Label("\(kept) starts next time", systemImage: "arrow.uturn.backward.circle")
+                        Button("Cancel Going Back") { swap(false) }
+                    } else {
+                        if available {
+                            Button { question = .upgrade } label: {
+                                Label(unfinished ? "Continue Upgrade to 26.04 LTS" : "Upgrade to Ubuntu 26.04 LTS", systemImage: "arrow.up.circle")
+                            }
+                        }
+                        if let kept {
+                            Button { question = .goBack } label: { Label("Go Back to \(kept)", systemImage: "arrow.uturn.backward.circle") }
+                            Button(role: .destructive) { question = .delete } label: { Label("Delete the Kept Copy…", systemImage: "trash") }
+                                .disabled(unfinished)
+                        }
+                    }
+                    if let result {
+                        Label(result, systemImage: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.footnote).foregroundColor(failed ? .orange : .green)
+                    }
+                } footer: {
+                    if !running { Text(footer) }
+                }
+            }
+        }
+        .onAppear(perform: refresh)
+        .alert(item: $question) { question in
+            switch question {
+            case .upgrade:
+                return Alert(title: Text(unfinished ? "Continue the upgrade?" : "Upgrade to Ubuntu 26.04?"),
+                             message: Text(unfinished ? "It picks up where it stopped. Keep LinuxRunner open and the device charging."
+                                : "This downloads several hundred megabytes and can take an hour or more. Keep LinuxRunner open and the device charging. A complete copy of Ubuntu 24.04 is kept, so you can go back."
+                                    + (kept.map { " It replaces the kept copy of \($0)." } ?? "")),
+                             primaryButton: .default(Text(unfinished ? "Continue" : "Upgrade")) { start() }, secondaryButton: .cancel())
+            case .goBack:
+                return Alert(title: Text("Go back to \(kept ?? "")?"),
+                             message: Text("Everything in this Linux system returns to the moment of the upgrade. The current system, with files made since, becomes the kept copy, and you can switch again. Imported files in Downloads are shared by both."),
+                             primaryButton: .default(Text("Go Back")) { swap(true) }, secondaryButton: .cancel())
+            case .delete:
+                return Alert(title: Text("Delete the kept copy of \(kept ?? "")?"),
+                             message: Text("This frees its storage. You cannot go back afterwards."),
+                             primaryButton: .destructive(Text("Delete")) { deleteCopy() }, secondaryButton: .cancel())
+            }
+        }
+    }
+    private var footer: String {
+        if swapRequested { return "Close LinuxRunner in the app switcher and open it again." }
+        if unfinished { return "The last upgrade was interrupted while it was installing. Continue it, or go back." }
+        if kept != nil && !available { return "A complete copy from before the upgrade is kept. It takes more space the more the two systems differ; delete it when everything works." }
+        return available ? "Accounts, files, settings and installed apps stay. Everything is downloaded first, then a copy of 24.04 is kept, and only then it is installed." : ""
+    }
+    private func refresh() { model.refresh(root: root, active: active) }
+    private func start() {
+        if LRRuntimeBridge.desktopSessionSummary()["alive"] as? Bool == true {
+            failed = true; result = "Stop the Linux desktop first, then try again."; return
+        }
+        // An empty battery is the likeliest thing to interrupt an hour of work.
+        let device = UIDevice.current, monitored = device.isBatteryMonitoringEnabled
+        device.isBatteryMonitoringEnabled = true
+        let low = device.batteryState == .unplugged && device.batteryLevel >= 0 && device.batteryLevel < 0.5
+        device.isBatteryMonitoringEnabled = monitored
+        if low { failed = true; result = "The battery is below 50%. Connect the charger, then try again."; return }
+        running = true; result = nil; stage = "Checking Ubuntu 24.04"
+        LRRuntimeBridge.upgradeUbuntu({ stage = $0 }) { error in
+            running = false; failed = error != nil
+            result = error?.localizedDescription ?? "Ubuntu \(LRRuntimeBridge.activeUbuntuVersion() ?? "26.04") is installed. Restart LinuxRunner before opening the desktop."
+            refresh(); finished()
+        }
+    }
+    private func swap(_ back: Bool) {
+        let name = kept ?? ""
+        let error = LRRuntimeBridge.requestKeptCopySwap(back, environment: root)
+        refresh()
+        failed = error != nil
+        result = error?.localizedDescription ?? (back && !swapRequested ? "\(name) is back in place." : nil)
+        finished()
+    }
+    private func deleteCopy() {
+        running = true; result = nil; stage = "Deleting the kept copy"
+        LRRuntimeBridge.deleteKeptCopy(root) { error in
+            running = false; failed = error != nil; result = error?.localizedDescription ?? "The kept copy was deleted."
+            refresh(); finished()
+        }
     }
 }
 
@@ -582,14 +715,18 @@ struct ManagerView: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("LinuxRunner").font(.system(size: 30, weight: .bold, design: .rounded))
+                        Text("LinuxRunner").font(.title.weight(.bold))
                         Text(activeEnvironment?.name ?? "No Linux selected").font(.subheadline).foregroundColor(.secondary).lineLimit(1)
                     }
                     Spacer()
                     HomeStatus(phase: desktopPhase, open: LRRuntimeBridge.isRunning() ? openDesktop : nil, stop: desktopAlive ? { confirmStopDesktop = true } : nil)
                 }
-                DesktopPreviewCard(phase: desktopPhase, stateText: desktopSummary["state"] as? String ?? "", open: LRRuntimeBridge.isRunning() ? openDesktop : startRuntime)
-                primaryAction
+                VStack(spacing: 0) {
+                    DesktopPreviewCard(phase: desktopPhase, stateText: desktopSummary["state"] as? String ?? "", open: LRRuntimeBridge.isRunning() ? openDesktop : startRuntime)
+                    primaryAction
+                }
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 if let reason = recoveryReason {
                     RecoveryCard(reason: reason, halted: LRRuntimeBridge.runtimeHalted(), canStart: LRRuntimeBridge.canStartRuntime(),
                                  environments: manager.environments.map { ($0.name, $0.rootfsName) }, next: LRRuntimeBridge.nextRootName(),
@@ -603,29 +740,8 @@ struct ManagerView: View {
                     Label(warning, systemImage: "person.crop.circle.badge.exclamationmark").font(.footnote).foregroundColor(.orange)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(0.12)))
                 }
-                HStack(spacing: 14) {
-                    homeTile("Terminal", "terminal.fill", [.gray, .black], large: true, enabled: activeEnvironment != nil) { if let environment = activeEnvironment { openTerminal(environment) } }
-                    NavigationLink(destination: AppStoreView(manager: manager, run: run)) { HomeTile(title: "App Store", symbol: "bag.fill", colors: [.blue, .indigo], large: true) }
-                        .buttonStyle(HomeTileStyle()).disabled(activeEnvironment == nil).accessibilityIdentifier("App Store")
-                }
-                // System tools, as large cards with Terminal and App Store.
-                HStack(spacing: 14) {
-                    NavigationLink(destination: SystemResourcesView()) { HomeTile(title: "CPU & Memory", symbol: "memorychip.fill", colors: [.purple, .indigo], large: true) }
-                        .buttonStyle(HomeTileStyle()).accessibilityIdentifier("CPU & Memory")
-                    homeTile("Task Manager", "chart.line.uptrend.xyaxis", [.yellow, .orange], large: true, enabled: LRRuntimeBridge.isRunning()) { showTaskManager = true }
-                }
-                .fullScreenCover(isPresented: $showTaskManager) { TaskManagerView() }
-                // A plain row, not a LazyVGrid: navigation links inside lazily
-                // recycled grid cells stop responding after repeated push/pop
-                // (the whole row "froze" going GPU -> back -> Devices).
-                HStack(alignment: .top, spacing: 14) {
-                    if let environment = activeEnvironment {
-                        NavigationLink(destination: files(environment)) { HomeTile(title: "Files", symbol: "folder.fill", colors: [.cyan, .blue]) }.buttonStyle(HomeTileStyle())
-                    } else { HomeTile(title: "Files", symbol: "folder.fill", colors: [.cyan, .blue]).opacity(0.4) }
-                    NavigationLink(destination: GraphicsSettingsView()) { HomeTile(title: "GPU", symbol: "cpu.fill", colors: [.green, .teal], badge: gpuInUse) }.buttonStyle(HomeTileStyle())
-                    NavigationLink(destination: DevicesView()) { HomeTile(title: "Devices", symbol: "cable.connector", colors: [.orange, .red]) }.buttonStyle(HomeTileStyle())
-                    NavigationLink(destination: GuestCrashListView()) { HomeTile(title: "Diagnostics", symbol: "stethoscope", colors: [.pink, .purple]) }.buttonStyle(HomeTileStyle())
-                }
+                tools
+                    .fullScreenCover(isPresented: $showTaskManager) { TaskManagerView() }
                 HomeTasks(center: LongTaskCenter.shared)
                 if !LRRuntimeBridge.isRunning() && !startingRuntime {
                     Text(LRRuntimeBridge.runtimeStatus()).font(.footnote).foregroundColor(.secondary)
@@ -636,26 +752,50 @@ struct ManagerView: View {
         .navigationBarHidden(true)
         .refreshable { manager.refresh(); desktopSummary = LRRuntimeBridge.desktopSessionSummary() }
     }
-    @ViewBuilder private var primaryAction: some View {
-        let running = LRRuntimeBridge.isRunning()
-        Button(action: running ? openDesktop : startRuntime) {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.18)).frame(width: 44, height: 44)
-                    if startingRuntime { ProgressView().tint(.white) } else { Image(systemName: running ? "desktopcomputer" : "power").font(.title3.weight(.semibold)) }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(running ? (desktopAlive ? "Resume Desktop" : "Open Desktop") : startingRuntime ? "Starting Linux…" : "Start Linux").font(.headline)
-                    Text(running ? (desktopPhase == .starting ? "Starting the desktop" : desktopAlive ? "Continue your Linux session" : "Start a graphical session") : "Boot the Linux runtime").font(.caption).opacity(0.85)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.headline).opacity(0.7)
+    // Plain rows, not a LazyVGrid: navigation links inside lazily recycled grid
+    // cells stop responding after repeated push/pop (the whole row "froze"
+    // going GPU -> back -> Devices).
+    private var tools: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                homeTile("Terminal", "terminal", enabled: activeEnvironment != nil) { if let environment = activeEnvironment { openTerminal(environment) } }
+                homeLink("App Store", "bag", enabled: activeEnvironment != nil) { AppStoreView(manager: manager, run: run) }
             }
-            .foregroundColor(.white).padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LinearGradient(colors: [Color(red: 0.16, green: 0.42, blue: 0.85), Color(red: 0.36, green: 0.24, blue: 0.80)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            HStack(spacing: 10) {
+                homeLink("Files", "folder", enabled: activeEnvironment != nil) { if let environment = activeEnvironment { files(environment) } }
+                homeTile("Task Manager", "chart.bar", enabled: LRRuntimeBridge.isRunning()) { showTaskManager = true }
+            }
+            HStack(spacing: 10) {
+                homeLink("CPU & Memory", "memorychip") { SystemResourcesView() }
+                homeLink("GPU", "cpu", active: gpuInUse) { GraphicsSettingsView() }
+            }
+            HStack(spacing: 10) {
+                homeLink("Devices", "cable.connector") { DevicesView() }
+                homeLink("Diagnostics", "stethoscope") { GuestCrashListView() }
+            }
+        }
+    }
+    private var primaryAction: some View {
+        let running = LRRuntimeBridge.isRunning()
+        let enabled = running || (!startingRuntime && LRRuntimeBridge.canStartRuntime())
+        return Button(action: running ? openDesktop : startRuntime) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(running ? (desktopAlive ? "Resume Desktop" : "Open Desktop") : startingRuntime ? "Starting Linux…" : "Start Linux").font(.headline).foregroundColor(.primary)
+                    Text(running ? (desktopPhase == .starting ? "The desktop is starting" : desktopAlive ? "Continue where you left off" : "Start a graphical session") : "Linux is not running").font(.caption).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 8)
+                Group {
+                    if startingRuntime { ProgressView().tint(.white) }
+                    else { Text(running ? (desktopAlive ? "Resume" : "Open") : "Start").font(.subheadline.weight(.semibold)).foregroundColor(.white) }
+                }
+                .frame(minWidth: 76, minHeight: 36)
+                .background(Capsule().fill(Color.accentColor))
+            }
+            .padding(14).contentShape(Rectangle())
         }
         .buttonStyle(HomeTileStyle())
-        .disabled(running ? false : (startingRuntime || !LRRuntimeBridge.canStartRuntime()))
+        .disabled(!enabled).opacity(enabled || startingRuntime ? 1 : 0.5)
         .accessibilityIdentifier(running ? "Open Desktop" : "Start Linux Runtime")
     }
     /// Green only when applications really use Metal: the last session routed
@@ -672,9 +812,13 @@ struct ManagerView: View {
         if user != LRRuntimeBridge.defaultLinuxUser() { return "The selected Linux user changed. Stop this desktop before launching apps as the new user." }
         return nil
     }
-    private func homeTile(_ title: String, _ symbol: String, _ colors: [Color], large: Bool = false, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) { HomeTile(title: title, symbol: symbol, colors: colors, large: large) }
-            .buttonStyle(HomeTileStyle()).disabled(!enabled).accessibilityIdentifier(title)
+    private func homeTile(_ title: String, _ symbol: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) { HomeTile(title: title, symbol: symbol) }
+            .buttonStyle(HomeTileStyle()).disabled(!enabled).opacity(enabled ? 1 : 0.4).accessibilityIdentifier(title)
+    }
+    private func homeLink<Destination: View>(_ title: String, _ symbol: String, active: Bool = false, enabled: Bool = true, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink(destination: destination()) { HomeTile(title: title, symbol: symbol, active: active) }
+            .buttonStyle(HomeTileStyle()).disabled(!enabled).opacity(enabled ? 1 : 0.4).accessibilityIdentifier(title)
     }
     private func desktopName(_ environment: LinuxEnvironment) -> String? {
         guard let id = UserDefaults.standard.string(forKey: "LinuxRunnerDesktop.environment." + environment.rootfsName) else { return nil }
@@ -683,6 +827,24 @@ struct ManagerView: View {
     private func startSetup(_ distribution: String) {
         UserDefaults.standard.set(distribution, forKey: "LinuxRunnerSetup.distribution")
         setupStep = "install"; setup = true
+    }
+    private func catalog(_ title: String, _ items: [CatalogDistribution], note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.title3.weight(.semibold))
+                if let note { Text(note).font(.footnote).foregroundColor(.secondary) }
+            }
+            VStack(spacing: 0) {
+                ForEach(items) { item in
+                    Button { startSetup(item.id) } label: {
+                        CatalogDistributionRow(item: item, installed: manager.environments.contains { ($0.flavor ?? $0.distributionID ?? "alpine") == item.id })
+                    }
+                    .buttonStyle(.plain).disabled(manager.busy).accessibilityIdentifier("Install \(item.name)")
+                    if item.id != items.last?.id { Divider().padding(.leading, 66) }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        }
     }
     private var distributions: some View {
         ScrollView {
@@ -710,18 +872,9 @@ struct ManagerView: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Add a Distribution").font(.title3.weight(.semibold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 14)], spacing: 14) {
-                        ForEach(CatalogDistribution.all) { item in
-                            Button { startSetup(item.id) } label: {
-                                CatalogDistributionCard(item: item, installed: manager.environments.contains { ($0.flavor ?? $0.distributionID) == item.id })
-                            }
-                            .buttonStyle(HomeTileStyle()).disabled(manager.busy).accessibilityIdentifier("Install \(item.name)")
-                        }
-                    }
-                    if manager.busy { ProgressView("Preparing environment…") }
-                }
+                catalog("Add a Distribution", CatalogDistribution.all.filter { !$0.experimental })
+                catalog("Experimental", CatalogDistribution.all.filter(\.experimental), note: "These install and start, with known gaps.")
+                if manager.busy { ProgressView("Preparing environment…") }
                 Text("Each distribution keeps its own packages and files. One runs at a time; switching takes effect when LinuxRunner is reopened.")
                     .font(.footnote).foregroundColor(.secondary)
             }
@@ -884,6 +1037,7 @@ struct ManagerView: View {
                 NavigationLink(destination: StorageManagementView(environments: manager.environments)) { Label("Storage", systemImage: "internaldrive") }
                 if !active { Text("Desktop, packages and users are available while this distribution is running.").font(.caption).foregroundColor(.secondary) }
             }
+            UbuntuUpgradeSection(root: environment.rootfsName, active: active) { manager.refresh() }
             Section {
                 Button {
                     UserDefaults.standard.set(environment.distributionID ?? "alpine", forKey: "LinuxRunnerSetup.distribution")
@@ -1338,7 +1492,7 @@ private struct FileSharingView: View {
                 if let environment {
                     // The app's own shared folder, visible in the Files app and in Linux.
                     let iosURL = LRRuntimeBridge.sharedExchangeURL(environment.rootfsName)
-                    LRCard(title: "LinuxRunner Shared", symbol: "folder.fill", colors: [.cyan, .blue], value: LRRuntimeBridge.isRunning() ? "Mounted" : "When Linux runs") {
+                    LRCard(title: "LinuxRunner Shared", symbol: "folder.fill", value: LRRuntimeBridge.isRunning() ? "Mounted" : "When Linux runs") {
                         VStack(alignment: .leading, spacing: 8) {
                             Label { Text("/mnt/LinuxRunnerShared  ·  ~/Shared").font(.caption.monospaced()).textSelection(.enabled) } icon: { Image(systemName: "terminal") }
                             Label { Text("Files › On My iPhone › LinuxRunner › Shared › \(environment.rootfsName)").font(.caption).textSelection(.enabled) } icon: { Image(systemName: "folder") }
@@ -1357,13 +1511,13 @@ private struct FileSharingView: View {
                         result(Self.appFolderKey)
                     }
                 } else {
-                    LRCard(title: "LinuxRunner Shared", symbol: "folder.fill", colors: [.cyan, .blue]) {
+                    LRCard(title: "LinuxRunner Shared", symbol: "folder.fill") {
                         Text("Install or select a Linux environment first.").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
 
                 // Folders from the Files app: iCloud Drive, On My iPhone, USB drives, servers.
-                LRCard(title: "Folders from Files", symbol: "externaldrive.fill.badge.plus", colors: [.orange, .pink], value: folders.isEmpty ? nil : "\(folders.count)") {
+                LRCard(title: "Folders from Files", symbol: "externaldrive.fill.badge.plus", value: folders.isEmpty ? nil : "\(folders.count)") {
                     if folders.isEmpty {
                         Text("Link any folder from the Files app (iCloud Drive, a USB drive, a server). Linux sees it at /mnt/<name>.").font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -1397,14 +1551,14 @@ private struct FileSharingView: View {
                 }
 
                 if let environment {
-                    LRCard(title: "Import & Export", symbol: "arrow.up.arrow.down", colors: [.green, .mint]) {
+                    LRCard(title: "Import & Export", symbol: "arrow.up.arrow.down") {
                         VStack(spacing: 6) {
                             NavigationLink(destination: ExchangeFilesView(environment: environment, manager: manager, share: $share)) {
-                                LRNavRow(title: "Import Files", subtitle: "Copy files from iOS into Linux", symbol: "square.and.arrow.down", colors: [.blue, .cyan])
+                                LRNavRow(title: "Import Files", subtitle: "Copy files from iOS into Linux", symbol: "square.and.arrow.down")
                             }
                             Divider()
                             NavigationLink(destination: ExchangeFilesView(environment: environment, manager: manager, share: $share)) {
-                                LRNavRow(title: "Export Files", subtitle: "Save Linux files or folders (ZIP) to Files", symbol: "square.and.arrow.up", colors: [.purple, .indigo])
+                                LRNavRow(title: "Export Files", subtitle: "Save Linux files or folders (ZIP) to Files", symbol: "square.and.arrow.up")
                             }
                         }.buttonStyle(.plain)
                     }
@@ -1741,6 +1895,9 @@ struct StorageManagementView: View {
         let items = environments
         Task.detached(priority: .utility) {
             var values: [String: Int64] = [:]
+            for e in items where LRRuntimeBridge.keptCopy(e.rootfsName) != nil {
+                values["\(e.name) kept copy (partly shared)"] = StorageUsage.bytes(LRRuntimeBridge.keptCopyURL(e.rootfsName))
+            }
             for e in items { values["\(e.name) rootfs"] = StorageUsage.bytes(LRRuntimeBridge.rootURL(e.rootfsName)); values["\(e.name) shared files"] = StorageUsage.bytes(LRRuntimeBridge.exchangeURL(e.rootfsName)); values["\(e.name) package cache (part of rootfs)"] = StorageUsage.bytes(LRRuntimeBridge.rootURL(e.rootfsName).appendingPathComponent("data/var/cache")) }
             let base = LRRuntimeBridge.managedStorageURL()
             values["Diagnostics"] = StorageUsage.bytes(base.deletingLastPathComponent().appendingPathComponent("LinuxRunnerDiagnostics"))
@@ -1778,13 +1935,12 @@ struct JITPresentation {
             case .off: return "cpu"
             }
         }
-        var colors: [Color] {
+        var tint: Color {
             switch self {
-            case .active: return [.yellow, .orange]
-            case .available, .activating: return [.blue, .indigo]
-            case .setupRequired: return [.gray, .blue]
-            case .unavailable, .failed: return [.orange, .red]
-            case .off: return [.gray, .secondary]
+            case .active: return .green
+            case .available, .activating: return .accentColor
+            case .setupRequired, .off: return .secondary
+            case .unavailable, .failed: return .orange
             }
         }
     }
@@ -1869,7 +2025,7 @@ struct ExecutionEngineView: View {
     private var hero: some View {
         let state = presentation.state
         return VStack(spacing: 10) {
-            LRIconTile(symbol: state.symbol, colors: state.colors, size: 60)
+            LRIconTile(symbol: state.symbol, tint: state.tint, size: 60)
             Text(state == .active ? "JIT Active" : "JIT \(state.title)").font(.title3.weight(.semibold))
             Text(heroDetail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if compiled {
@@ -1900,7 +2056,7 @@ struct ExecutionEngineView: View {
     }
 
     private var activationCard: some View {
-        card("Activate", symbol: "bolt.circle.fill", colors: [.yellow, .orange]) {
+        card("Activate", symbol: "bolt.circle.fill") {
             if builtInReady {
                 Button { enableBuiltIn() } label: {
                     HStack(spacing: 8) {
@@ -1931,7 +2087,7 @@ struct ExecutionEngineView: View {
     }
 
     private var builtInCard: some View {
-        card("Built-in JIT", symbol: "bolt.badge.checkmark.fill", colors: [.orange, .pink]) {
+        card("Built-in JIT", symbol: "bolt.badge.checkmark.fill") {
             if let reason = BuiltInJIT.unavailableReason {
                 Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -2036,7 +2192,7 @@ struct ExecutionEngineView: View {
     }
 
     private var setupCard: some View {
-        card("Or Use StikDebug", symbol: "list.number", colors: [.blue, .indigo]) {
+        card("Or Use StikDebug", symbol: "list.number") {
             step(1, "Install StikDebug", done: stikDebugInstalled, detail: "Free, from stikdebug.xyz. It enables JIT for apps on your iPhone without a jailbreak.")
             step(2, "Turn on Developer Mode", done: nil, detail: "Settings › Privacy & Security › Developer Mode. iOS restarts once.")
             step(3, "Import the pairing file in StikDebug", done: nil, detail: "Created once on a computer (StikDebug explains how). It stays on the iPhone.")
@@ -2062,7 +2218,7 @@ struct ExecutionEngineView: View {
     }
 
     private var modeCard: some View {
-        card("Automatic Activation", symbol: "gearshape.2.fill", colors: [.indigo, .purple]) {
+        card("Automatic Activation", symbol: "gearshape.2.fill") {
             Picker("Mode", selection: $mode) {
                 Text("Interpreter").tag("interpreter")
                 Text("Automatic").tag("automatic")
@@ -2076,7 +2232,7 @@ struct ExecutionEngineView: View {
     }
 
     private var detailsCard: some View {
-        card("Diagnostics", symbol: "stethoscope", colors: [.pink, .red]) {
+        card("Diagnostics", symbol: "stethoscope") {
             row("Runtime state", report["state"] as? String ?? "")
             row("Native code", "\((report["code_kb"] as? NSNumber)?.uint64Value ?? 0) KB")
             row("Native segments", "\((report["segments"] as? NSNumber)?.uint64Value ?? 0)")
@@ -2101,7 +2257,7 @@ struct ExecutionEngineView: View {
     }
 
     private var compatibilityCard: some View {
-        card("Compatibility", symbol: "iphone.gen3", colors: [.teal, .green]) {
+        card("Compatibility", symbol: "iphone.gen3") {
             Text("JIT works on the iOS versions StikDebug supports; on iOS 26 and later, newer devices use its universal.js script. It needs Wi-Fi with LocalDevVPN while activating; once active it lasts until LinuxRunner is closed. The JIT translates guest code to native ARM64 and falls back to the interpreter for anything it does not handle, so programs behave the same either way. Measured speed-ups depend on the workload.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -2110,9 +2266,9 @@ struct ExecutionEngineView: View {
         Text(text).font(.footnote).foregroundStyle(.secondary).padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
     }
-    private func card<Content: View>(_ title: String, symbol: String, colors: [Color], @ViewBuilder content: () -> Content) -> some View {
+    private func card<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) { LRIconTile(symbol: symbol, colors: colors); Text(title).font(.headline) }
+            HStack(spacing: 12) { LRIconTile(symbol: symbol); Text(title).font(.headline) }
             content()
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -2551,7 +2707,7 @@ private struct DevicesView: View {
         Button { selected = row } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    LRIconTile(symbol: row.symbol, colors: row.works ? [.blue, .cyan] : [.gray, Color(.darkGray)], size: 34)
+                    LRIconTile(symbol: row.symbol, tint: row.works ? .primary : .secondary, size: 34)
                     Spacer()
                     if row.connected { Circle().fill(Color.green).frame(width: 8, height: 8) }
                 }
@@ -2581,17 +2737,17 @@ private struct DevicesView: View {
                     }
                 }
 
-                LRCard(title: "Development Boards", symbol: "memorychip", colors: [.orange, .red]) {
+                LRCard(title: "Development Boards", symbol: "memorychip") {
                     VStack(spacing: 6) {
-                        NavigationLink(destination: BluetoothSerialView()) { LRNavRow(title: "Bluetooth Serial", subtitle: "ESP32, Arduino BLE → /dev/ttyBLE", symbol: "dot.radiowaves.left.and.right", colors: [.blue, .indigo]) }
+                        NavigationLink(destination: BluetoothSerialView()) { LRNavRow(title: "Bluetooth Serial", subtitle: "ESP32, Arduino BLE → /dev/ttyBLE", symbol: "dot.radiowaves.left.and.right") }
                         Divider()
-                        NavigationLink(destination: USBSerialView()) { LRNavRow(title: "USB Serial Adapter", subtitle: "Pico, ESP32-S3, Leonardo → /dev/ttyMIDI", symbol: "cable.connector", colors: [.teal, .green]) }
+                        NavigationLink(destination: USBSerialView()) { LRNavRow(title: "USB Serial Adapter", subtitle: "Pico, ESP32-S3, Leonardo → /dev/ttyMIDI", symbol: "cable.connector") }
                         Divider()
-                        NavigationLink(destination: EmbeddedCompatibilityView()) { LRNavRow(title: "What Works", subtitle: "Embedded development on iPhone", symbol: "checklist", colors: [.purple, .pink]) }
+                        NavigationLink(destination: EmbeddedCompatibilityView()) { LRNavRow(title: "What Works", subtitle: "Embedded development on iPhone", symbol: "checklist") }
                     }.buttonStyle(.plain)
                 }
 
-                LRCard(title: "Mouse & Pointer", symbol: "cursorarrow.rays", colors: [.indigo, .purple]) {
+                LRCard(title: "Mouse & Pointer", symbol: "cursorarrow.rays") {
                     LRChoiceList(choices: [
                         LRChoice(id: "auto", title: "Automatic", subtitle: "Pointer mode when a mouse or AssistiveTouch is active", symbol: "wand.and.stars"),
                         LRChoice(id: "touch", title: "Touch Gestures", subtitle: "Tap to click, long press to right-click", symbol: "hand.tap"),
@@ -2603,7 +2759,7 @@ private struct DevicesView: View {
                     }
                 }
 
-                LRCard(title: "External Display", symbol: "tv", colors: [.cyan, .blue]) {
+                LRCard(title: "External Display", symbol: "tv") {
                     Toggle("Show the desktop on a connected display", isOn: $externalOutput).font(.subheadline)
                     Button { wirelessHelp = true } label: { Label("Connect with AirPlay", systemImage: "airplayvideo") }.font(.subheadline.weight(.semibold))
                     LRMoreInfo {
@@ -2900,7 +3056,7 @@ private struct DesktopEnvironmentView: View {
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(LinearGradient(colors: [Color.accentColor.opacity(0.22), Color(.secondarySystemGroupedBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .fill(Color(.secondarySystemGroupedBackground)))
     }
 
     private var hyprlandEffectsCard: some View {
@@ -2983,7 +3139,7 @@ private struct GraphicsSettingsView: View {
             VStack(spacing: 16) {
                 // Status at a glance.
                 HStack(spacing: 14) {
-                    LRIconTile(symbol: deviceActive ? "bolt.fill" : "cpu", colors: deviceActive ? [.green, .teal] : [.gray, Color(.darkGray)], size: 56)
+                    LRIconTile(symbol: deviceActive ? "bolt.fill" : "cpu", tint: deviceActive ? .green : .secondary, size: 56)
                     VStack(alignment: .leading, spacing: 4) {
                         let running = LRRuntimeBridge.isRunning()
                         Text(deviceActive ? "Metal GPU Active" : running ? "Software Rendering" : "Linux Not Running").font(.title3.weight(.bold))
@@ -2999,7 +3155,7 @@ private struct GraphicsSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
 
                 if LRRuntimeBridge.virglCompiledIn() {
-                    LRCard(title: "Linux GPU", symbol: "cpu.fill", colors: [.green, .teal], value: ["automatic": "Automatic", "metal": "Metal", "software": "Software"][gpuMode]) {
+                    LRCard(title: "Linux GPU", symbol: "cpu.fill", value: ["automatic": "Automatic", "metal": "Metal", "software": "Software"][gpuMode]) {
                         LRChoiceList(choices: [
                             LRChoice(id: "automatic", title: "Automatic", subtitle: "Metal GPU when it starts; software otherwise", symbol: "wand.and.stars"),
                             LRChoice(id: "metal", title: "Metal GPU", subtitle: "Virtual GPU on the iPhone's graphics chip", symbol: "bolt.fill"),
@@ -3015,7 +3171,7 @@ private struct GraphicsSettingsView: View {
                 }
 
                 if LRRuntimeBridge.virglCompiledIn() {
-                    LRCard(title: "Vulkan", symbol: "cube.transparent.fill", colors: [.purple, .pink],
+                    LRCard(title: "Vulkan", symbol: "cube.transparent.fill",
                            value: !Self.vulkanDistribution ? "Not for this distribution" : !LRRuntimeBridge.vulkanCompiledIn() ? "Unavailable" : LRRuntimeBridge.vulkanActive() ? "Active" : vulkan ? "On" : "Off") {
                       if !Self.vulkanDistribution {
                         Text("Vulkan and OpenGL 4.6 (Zink) work with Arch Linux ARM, Manjaro, Fedora, openSUSE and NixOS. \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution()))'s Mesa does not run them on LinuxRunner yet; its apps keep using GPU (Metal) below.")
@@ -3043,7 +3199,7 @@ private struct GraphicsSettingsView: View {
                     }
                 }
 
-                LRCard(title: "Applications", symbol: "square.stack.3d.up.fill", colors: [.blue, .indigo], value: mode == "mesa" ? "Software" : mode == "zink" ? "Vulkan" : "GPU") {
+                LRCard(title: "Applications", symbol: "square.stack.3d.up.fill", value: mode == "mesa" ? "Software" : mode == "zink" ? "Vulkan" : "GPU") {
                     LRChoiceList(choices: [
                         LRChoice(id: "mesa-metal-resident", title: "GPU (Metal)", subtitle: "OpenGL draws run on the GPU; recommended", symbol: "bolt.fill"),
                     ] + ((LRRuntimeBridge.vulkanActive() && Self.vulkanDistribution) || mode == "zink" ? [LRChoice(id: "zink", title: "Vulkan (Zink)", subtitle: "OpenGL 4.6 through Vulkan on the GPU; experimental", symbol: "cube.transparent.fill")] : []) + [
@@ -3054,7 +3210,7 @@ private struct GraphicsSettingsView: View {
                     LRMoreInfo { Text(description + " Applies to the next desktop start and to applications opened from LinuxRunner; browsers keep software rendering.") }
                 }
 
-                LRCard(title: "Live", symbol: "waveform.path.ecg", colors: [.pink, .orange], value: summary["session"] as? Bool == true ? "Desktop running" : "Idle") {
+                LRCard(title: "Live", symbol: "waveform.path.ecg", value: summary["session"] as? Bool == true ? "Desktop running" : "Idle") {
                     if summary["session"] as? Bool == true {
                         Label(routingText, systemImage: "dot.radiowaves.left.and.right").font(.subheadline)
                     } else {
@@ -3125,7 +3281,7 @@ private struct ProcessGraphicsRow: View {
 private struct LinuxRunnerAboutView: View {
     @State private var notices = false
     var body: some View { List {
-        Section { Text("LinuxRunner").font(.system(size: 30, weight: .bold, design: .rounded)); Text("Local Linux ARM64 userspace for iPhone.").foregroundColor(.secondary) }
+        Section { Text("LinuxRunner").font(.title.weight(.bold)); Text("Local Linux ARM64 userspace for iPhone.").foregroundColor(.secondary) }
         Section("Developer Build") {
             Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"))")
             Text("Source: " + (Bundle.main.object(forInfoDictionaryKey: "LinuxRunnerSourceCommit") as? String ?? "unknown")).font(.caption).textSelection(.enabled)
@@ -3684,7 +3840,7 @@ struct InstallProgressCard: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.08))
                     if fill >= 0 {
-                        Capsule().fill(LinearGradient(colors: [.accentColor, .accentColor.opacity(0.7)], startPoint: .leading, endPoint: .trailing))
+                        Capsule().fill(Color.accentColor)
                             .frame(width: max(fill > 0 ? 6 : 0, geo.size.width * fill)).animation(.easeOut(duration: 0.4), value: fill)
                     }
                 }
@@ -3850,13 +4006,13 @@ private struct AreaChart: View {
 
 /// Circular gauge: fraction 0...1 of the ring, value text in the middle.
 private struct RingGauge: View {
-    let fraction: Double; let value: String; let label: String; let colors: [Color]
+    let fraction: Double; let value: String; let label: String; let color: Color
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
                 Circle().stroke(TaskStyle.line, lineWidth: 10)
                 Circle().trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
-                    .stroke(AngularGradient(colors: colors + [colors[0]], center: .center), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeInOut(duration: 0.6), value: fraction)
                 Text(value).font(.system(.title3, design: .rounded).weight(.bold)).foregroundColor(TaskStyle.text).minimumScaleFactor(0.6).padding(12)
@@ -3993,8 +4149,8 @@ struct TaskManagerView: View {
         return ScrollView { VStack(spacing: 12) {
             card("Linux right now", systemImage: "waveform.path.ecg") {
                 HStack {
-                    RingGauge(fraction: totalCPU / (cores * 100), value: String(format: "%.0f%%", totalCPU), label: String(format: "CPU · %.0f cores = %.0f%%", cores, cores * 100), colors: [TaskStyle.frost, Color(red: 0.55, green: 0.45, blue: 1)])
-                    RingGauge(fraction: privateKB / memoryLimitKB, value: Self.bytes(privateKB), label: "Memory · of \(Self.bytes(memoryLimitKB))", colors: [TaskStyle.green, Color(red: 0.3, green: 0.8, blue: 0.85)])
+                    RingGauge(fraction: totalCPU / (cores * 100), value: String(format: "%.0f%%", totalCPU), label: String(format: "CPU · %.0f cores = %.0f%%", cores, cores * 100), color: TaskStyle.frost)
+                    RingGauge(fraction: privateKB / memoryLimitKB, value: Self.bytes(privateKB), label: "Memory · of \(Self.bytes(memoryLimitKB))", color: TaskStyle.green)
                 }
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {

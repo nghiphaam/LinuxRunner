@@ -5,14 +5,14 @@
 <h2 align="center">Your iPhone. A Real Linux PC.</h2>
 <p align="center">ARM64 Linux applications. Full desktop environments. A workspace on an external display.</p>
 <p align="center">
-  <img src="assets/branding/version-badge.svg" alt="Version 1.1.3 · Build 915">
+  <img src="assets/branding/version-badge.svg" alt="Version 1.1.4 · Build 920">
   <img src="assets/branding/platform-badge.svg" alt="iOS and iPadOS">
   <a href="LICENSE.md"><img src="assets/branding/license-badge.svg" alt="GPL-3.0-covered application"></a>
 </p>
 <p align="center">
   <a href="https://github.com/mxhm11cr/LinuxRunner/releases">Download</a> ·
   <a href="#getting-started">Get started</a> ·
-  <a href="docs/releases/v1.1.3.md">What's new in 1.1.3</a> ·
+  <a href="docs/releases/v1.1.4.md">What's new in 1.1.4</a> ·
   <a href="#self-hosting-and-modes">Self-hosting</a> ·
   <a href="docs/TROUBLESHOOTING.md">Help</a>
 </p>
@@ -100,10 +100,13 @@ Use **Desktop → Desktop Settings… → Display** for scaling and **Resolution
 
 AirPlay receiver behavior varies. Plain screen mirroring shows the same image and cannot provide an independent phone control surface. This is one Linux desktop output, not multiple extended guest monitors. Miracast-only receivers are unsupported. [Display and input guide](docs/NETWORKING_AND_DISPLAYS.md)
 
-## Inside 1.1.3
+## Inside 1.1.4
 
 | Capability | What it brings |
 | --- | --- |
+| **KDE Plasma and GNOME on Wayland** | Wayland by default on Debian and Ubuntu, with X11 programs through Xwayland and copy and paste with iOS ([release notes](docs/releases/v1.1.4.md)). |
+| **Ubuntu 26.04 LTS** | New installations, and an in-place upgrade from 24.04 with a kept copy to go back to. |
+| **Faster engine** | Fewer processor instructions for the same work, with and without JIT ([measurements](docs/PERFORMANCE.md)). |
 | **Blender on the GPU** | Blender's viewport draws on Apple's GPU through LinuxRunner's Mesa/Metal bridge: about **20 FPS** measured on an iPhone 16 Pro ([details](#blender-on-the-gpu)). |
 | **Vulkan and OpenGL 4.6 · Experimental** | Linux apps get Vulkan 1.4 (Mesa's Venus driver on KosmicKrisp, Mesa's Vulkan-on-Metal driver) and OpenGL 4.6 through Zink, on Arch, Manjaro, Fedora, openSUSE and NixOS. |
 | **Self-hosting** | Jellyfin, Plex, Audiobookshelf, Code Server, File Browser, Syncthing and new **Pi-hole**, each one tap to install and start. |
@@ -133,9 +136,9 @@ LinuxRunner supports ARM64 iPhone and iPad layouts, touch input, hardware keyboa
 | Distribution | Packages | Desktop experience | Status |
 | --- | --- | --- | --- |
 | **Debian GNU/Linux 13 ARM64** | `apt`, `dpkg` | LinuxRunner Desktop, Xfce, MATE, Cinnamon, Budgie, LXQt; experimental KDE Plasma and Wayfire | Recommended, widest application support |
-| **Ubuntu 24.04 ARM64** | `apt`, `dpkg` | Ubuntu GNOME, Xfce, MATE, Cinnamon, Budgie, i3 | Ubuntu Base |
-| **Zorin OS 18** | `apt`, `dpkg` | Zorin Desktop (default), Xfce | Ubuntu base with Zorin OS's repositories, themes and wallpaper |
-| **Pop!_OS 24.04** | `apt`, `dpkg` | Xfce (default); experimental COSMIC | Ubuntu base with System76's repository and look |
+| **Ubuntu 26.04 LTS ARM64** | `apt`, `dpkg` | LinuxRunner Desktop, Xfce, MATE, Cinnamon; experimental GNOME, KDE Plasma and Budgie (Wayland) | Ubuntu Base. Ubuntu 24.04 environments can be upgraded in place under Distributions, with a kept copy to go back to |
+| **Zorin OS 18** | `apt`, `dpkg` | Zorin Desktop (default), Xfce | Ubuntu 24.04 base with Zorin OS's repositories, themes and wallpaper |
+| **Pop!_OS 24.04** | `apt`, `dpkg` | Xfce (default); experimental COSMIC | Ubuntu 24.04 base with System76's repository and look |
 | **Void Linux** | `xbps` | Xfce | Independent, very light rolling release |
 | **Arch Linux ARM** | `pacman` | LinuxRunner Desktop, LXQt, Enlightenment, KDE Plasma, Wayfire; experimental Hyprland | Recommended for newer packages; Vulkan/Zink supported |
 | **Fedora Linux 44 ARM64** | `dnf`, `rpm` | Lightweight GTK/X11 desktop, KDE Plasma | Official userspace image; Vulkan/Zink supported. Sound is not yet qualified |
@@ -207,14 +210,16 @@ Open **Settings → Desktop Environment**. Select the relevant **Install…** bu
 | --- | --- |
 | **LinuxRunner Desktop** | Lightweight Openbox-based default and fallback; panel and file manager. |
 | **Xfce** | Debian, Ubuntu, Pop!_OS, Zorin OS, Void and Kali (Kali's own desktop). |
-| **Zorin Desktop** | Zorin OS's own GNOME-based desktop with the Zorin menu, taskbar and themes. Needs substantial memory. |
-| **MATE, Cinnamon, Budgie** | Debian and Ubuntu, from the distribution's own packages. |
+| **Zorin Desktop** | Zorin OS's own GNOME-based desktop with the Zorin menu, taskbar and themes, on Wayland. Needs substantial memory. |
+| **MATE, Cinnamon** | Debian and Ubuntu, from the distribution's own packages. |
+| **Budgie** | Debian, and Ubuntu 26.04 as a Wayland session. |
 | **COSMIC** | **Experimental, Pop!_OS only.** The desktop and apps run on the GPU; the panel and dock are not shown yet. |
 | **LXQt** | X11 desktop with LXQt panel, PCManFM-Qt, QTerminal and Openbox; prefer Debian or Arch. |
 | **Enlightenment** | Available on Arch. Disabled on Debian because startup currently stops at the splash screen. |
 | **Wayfire** | Experimental Wayland compositor on Debian/Arch; GPU integration is available on Arch. |
 | **Hyprland** | **Experimental, Arch only, at least 8 GB RAM. Metal recommended.** |
-| **KDE Plasma** | Experimental on Debian, Arch and Fedora, with Dolphin and Konsole. |
+| **KDE Plasma** | Experimental on Debian, Ubuntu 26.04, Arch and Fedora, on Wayland, with Dolphin and Konsole. Needs a regular Linux user. |
+| **GNOME** | Experimental on Ubuntu, on Wayland. Needs a regular Linux user and substantial memory. |
 
 Hyprland is still undergoing optimization. Its first launch can occasionally report an error; select **Retry** if offered. This known startup issue is planned for improvement. Use LinuxRunner Desktop or LXQt if it persists. [Desktop controls and recovery](docs/DESKTOP_CONTROLS.md)
 
@@ -390,7 +395,7 @@ Older captures illustrate the workflow and may show an earlier interface. See al
 2. The interpreter executes supported ARM64 instructions; the optional JIT translates blocks when permitted.
 3. The compatibility layer implements Linux system calls, process/thread behavior, signals, memory mappings and filesystem metadata.
 4. Each environment supplies its own guest filesystem and Linux packages; sockets use host networking APIs.
-5. X11 sessions use Xvfb/x11vnc. Supported Wayland compositors run against LinuxRunner's virtual display/GPU devices, with display and input forwarded into the app's viewer and external scene.
+5. X11 sessions use Xvfb; the app reads its screen from shared memory, and x11vnc carries input, cursor and clipboard. Supported Wayland compositors run against LinuxRunner's virtual display/GPU devices, with display and input forwarded into the app's viewer and external scene.
 
 This combines **instruction interpretation/translation and userspace compatibility**. It is not hardware virtualization or full-system kernel emulation. [Architecture](docs/ARCHITECTURE.md)
 
@@ -413,7 +418,7 @@ Use [Troubleshooting](docs/TROUBLESHOOTING.md) before reinstalling an environmen
 
 ## Build from Source
 
-Most users install the IPA. Developers should follow [Building](docs/BUILDING.md), including the additional pinned graphics dependencies for the Metal-enabled variant. This release is **1.1.3 (915)** with bundle identifier `dev.linuxrunner.app`; `scripts/gpu/build-ios-venus.sh` builds the experimental Vulkan pieces.
+Most users install the IPA. Developers should follow [Building](docs/BUILDING.md), including the additional pinned graphics dependencies for the Metal-enabled variant. This release is **1.1.4 (920)** with bundle identifier `dev.linuxrunner.app`; `scripts/gpu/build-ios-venus.sh` builds the experimental Vulkan pieces.
 
 ## License and Acknowledgments
 

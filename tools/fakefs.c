@@ -201,6 +201,10 @@ static bool fakefs_import_contents(const char *archive_path, int archive_fd, con
     sqlite3_stmt *insert_hardlink = PREPARE("insert or replace into paths values (?, (select inode from paths where path = ? limit 1))");
 
     bool archive_has_root = false;
+    // The last directory known to exist. Archives list a directory's files
+    // together, so nearly every entry finds its parent here and skips one
+    // failing mkdir per path component.
+    char made_directory[MAX_PATH] = "";
 
     // do actual shit
     struct archive_entry *entry;
@@ -239,18 +243,22 @@ static bool fakefs_import_contents(const char *archive_path, int archive_fd, con
         }
 
         // mkdir -p
-        char *entry_path_copy = strdup(entry_path);
-        char *slash = entry_path_copy;
-        while ((slash = strchr(*slash ? slash + 1 : slash, '/')) != NULL) {
-            *slash = '\0';
-            int err = mkdirat(root_fd, fix_path(entry_path_copy), 0777);
-            *slash = '/';
-            if (err < 0) {
-                if (errno == EEXIST) continue;
-                POSIX_ERR();
+        const char *name = strrchr(entry_path, '/');
+        size_t parent_length = name ? (size_t) (name - entry_path) : 0;
+        if (strncmp(made_directory, entry_path, parent_length) != 0 || made_directory[parent_length] != '\0') {
+            char parent[MAX_PATH];
+            memcpy(parent, entry_path, parent_length);
+            parent[parent_length] = '\0';
+            for (char *slash = parent; slash != NULL && *slash != '\0';) {
+                slash = strchr(slash + 1, '/');
+                if (slash) *slash = '\0';
+                int err = mkdirat(root_fd, fix_path(parent), 0777);
+                if (slash) *slash = '/';
+                if (err < 0 && errno != EEXIST)
+                    POSIX_ERR();
             }
+            strcpy(made_directory, parent);
         }
-        free(entry_path_copy);
 
         int fd = -1;
         // first, create node
@@ -272,6 +280,7 @@ static bool fakefs_import_contents(const char *archive_path, int archive_fd, con
                 err = mkdirat(root_fd, fix_path(entry_path), 0777);
                 if (err < 0 && errno != EEXIST)
                     POSIX_ERR();
+                strcpy(made_directory, entry_path);
                 break;
 
             case AE_IFIFO:

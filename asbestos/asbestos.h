@@ -18,6 +18,7 @@ struct asbestos {
     // Translation memory policy (cpu_run_to_interrupt): monotonic ms of the
     // last block insertion; set when the cache passes the hard cap.
     uint64_t last_insert_ms;
+    bool inserted;              // a block was added since last_insert_ms was set
     bool flush_requested;
     unsigned pressure_seen;   // asbestos_pressure_gen when this space last flushed for memory pressure
 
@@ -122,6 +123,9 @@ struct fiber_block {
     // Precise fault PCs, sorted by start (owned; freed with the block).
     struct fiber_fault_pc *fault_pcs;
     uint32_t fault_pc_count;
+    // Copied from a template: fault_pcs and jit_pending are part of this
+    // allocation and are not freed on their own.
+    bool one_piece;
 
 #ifdef ISH_JIT
     uint32_t *native_link[2];
@@ -131,6 +135,11 @@ struct fiber_block {
     void *jit_ctx;
     unsigned jit_idx;
     void *jit_segs;   // native code segments this block owns (recycled when it is freed)
+    // Not translated yet (jit.c, "tiering"): what to translate, the first
+    // gadget that code[0] stands in for, and the entries left until it is.
+    void *jit_pending;
+    unsigned long jit_first;
+    int32_t jit_countdown;
 #endif
     unsigned long code[];
 };

@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Liveness after the app returns from the background: bytes received so far,
 // and a non-incremental update request (the server must answer with a frame).
 - (uint64_t)receivedBytes;
+// The server's current screen size, (0,0) before the handshake.
+- (double)secondsSinceInput; // since the last key or pointer event was queued
+- (void)screenWidth:(uint16_t *)width height:(uint16_t *)height;
 - (BOOL)requestFullUpdate;
 @end
 NS_ASSUME_NONNULL_END

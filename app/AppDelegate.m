@@ -572,6 +572,7 @@ static void configureGuestHostAlias(void) {
 #ifdef LINUXRUNNER
 - (int)startLinuxRuntime {
     if (![LRRuntimeBridge beginBoot]) return bootError;
+    [LRRuntimeBridge applyKeptCopySwapAtLaunch];
     // Before the first guest block: the JIT starts only if iOS already allows it.
     [LRRuntimeBridge prepareExecutionBackendAtLaunch];
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();

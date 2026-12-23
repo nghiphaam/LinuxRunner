@@ -615,6 +615,7 @@ void jit_highbit_alert(struct cpu_state *cpu) {
 
 static void fiber_block_disconnect(struct asbestos *asbestos, struct fiber_block *block);
 static void fiber_block_free(struct asbestos *asbestos, struct fiber_block *block);
+static void fiber_block_release(struct fiber_block *block);
 static void fiber_block_retire(struct asbestos *asbestos, struct fiber_block *block);
 // ISH_BLOCK_STATS=1: compile / retire counters (diagnostic, stderr every 20000 compiles).
 static _Atomic unsigned long long blockstat_compiles, blockstat_retires, blockstat_range_calls, blockstat_page_retire_pages;
@@ -709,12 +710,25 @@ struct asbestos *asbestos_new(struct mmu *mmu) {
 
 void asbestos_free(struct asbestos *asbestos) {
     atomic_fetch_sub_explicit(&asbestos_stat_instances, 1, memory_order_relaxed);
+    // Nothing runs this space any more and every link between its blocks goes
+    // with it: free them without taking the lists apart and restoring each
+    // patched branch (and flushing the instruction cache for it) first.
+#ifdef ISH_JIT
+    bool relink = jit_links_outlive_blocks();
+#else
+    const bool relink = false;
+#endif
+    if (!relink) {
+        atomic_fetch_sub_explicit(&asbestos_stat_blocks, asbestos->num_blocks, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&asbestos_stat_code_words, asbestos->mem_used, memory_order_relaxed);
+    }
     for (size_t i = 0; i < asbestos->hash_size; i++) {
         struct fiber_block *block, *tmp;
         if (list_null(&asbestos->hash[i]))
             continue;
         list_for_each_entry_safe(&asbestos->hash[i], block, tmp, chain) {
-            fiber_block_free(asbestos, block);
+            if (relink) fiber_block_disconnect(asbestos, block);
+            fiber_block_release(block);
         }
     }
     fiber_free_jetsam(asbestos);
@@ -860,6 +874,9 @@ void asbestos_flush_dirty_page(struct tlb *tlb) {
         return;
     asbestos_invalidate_page(tlb->mmu->asbestos, PAGE(tlb->dirty_page));
     tlb->dirty_page = TLB_PAGE_EMPTY;
+#ifdef ISH_JIT
+    jit_exec_ready();   // called from gadget code, which may go on into native code
+#endif
 }
 void asbestos_invalidate_all(struct asbestos *asbestos) {
     // [T-ish-mm-double-destroy-crash] Safe no-op after cleanup race.
@@ -912,7 +929,7 @@ static void fiber_insert(struct asbestos *asbestos, struct fiber_block *block) {
     absent_exact_forget(asbestos, PAGE(block->end_addr));
     asbestos->mem_used += block->used;
     asbestos->num_blocks++;
-    asbestos->last_insert_ms = asbestos_now_ms();
+    asbestos->inserted = true;   // dated at the end of this run slice
     if (code_cap_bytes() && asbestos_code_bytes(asbestos) > code_cap_bytes()) asbestos->flush_requested = true;
     atomic_fetch_add_explicit(&asbestos_stat_blocks, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&asbestos_stat_code_words, block->used, memory_order_relaxed);
@@ -1056,6 +1073,181 @@ static void fiber_prechain_same_page(struct asbestos *asbestos, struct fiber_blo
 }
 #endif
 
+// ---- Templates -----------------------------------------------------------------
+// Every process decodes its own blocks, and most of what a short-lived program
+// runs is the same code at the same addresses as in the one before: the shell,
+// the dynamic loader, libc. Starting /bin/true decoded 25,000 instructions,
+// about half the cost of starting it. A block that is decoded a second time
+// anywhere is kept as a template: the finished code stream with every pointer
+// still an offset, and the instruction words it was made from. A later request
+// for the same address compares those words with its own memory and copies.
+// The words are the identity: nothing has to be invalidated when files or
+// memory change, a template that no longer matches is just not used.
+#define TEMPLATE_SETS 8192
+#define TEMPLATE_WAYS 6
+struct template {
+    _Atomic unsigned refs;
+    addr_t ip, end_ip;
+    uint32_t bytes, size, fault_pc_count, pending_bytes;
+    unsigned jump_ip[2], block_patch_ip, internal_continue_count;
+    unsigned internal_continue_patch_ip[GEN_INTERNAL_CONTINUE_MAX], internal_continue_target_ip[GEN_INTERNAL_CONTINUE_MAX];
+    bool units;                 // made while the JIT was collecting its units
+    unsigned runs, words;
+    struct { addr_t addr; unsigned count; } run[8];
+    unsigned long data[];       // code[size], fault_pcs, pending, words
+};
+static struct { _Atomic bool busy; uint8_t next; uint16_t tag[TEMPLATE_WAYS]; struct template *way[TEMPLATE_WAYS]; } template_set[TEMPLATE_SETS];
+// Which blocks were decoded before: one bit each, by hash. A wrong yes only
+// makes a template early. Emptied when it gets crowded.
+#define TEMPLATE_SEEN_BITS (1u << 20)
+static _Atomic uint64_t template_seen[TEMPLATE_SEEN_BITS / 64];
+static _Atomic unsigned template_seen_count;
+static bool template_was_seen(uint64_t hash) {
+    unsigned bit = (unsigned) (hash >> 24) % TEMPLATE_SEEN_BITS;
+    uint64_t mask = 1ull << bit % 64;
+    if (atomic_load_explicit(&template_seen[bit / 64], memory_order_relaxed) & mask) return true;
+    atomic_fetch_or_explicit(&template_seen[bit / 64], mask, memory_order_relaxed);
+    if (atomic_fetch_add_explicit(&template_seen_count, 1, memory_order_relaxed) == TEMPLATE_SEEN_BITS / 4) {
+        for (unsigned i = 0; i < TEMPLATE_SEEN_BITS / 64; i++) atomic_store_explicit(&template_seen[i], 0, memory_order_relaxed);
+        atomic_store_explicit(&template_seen_count, 0, memory_order_relaxed);
+    }
+    return false;
+}
+static _Atomic size_t template_bytes;
+static _Atomic unsigned template_hand, template_pressure;
+_Atomic uint64_t asbestos_stat_template_hits, asbestos_stat_template_made;
+
+static size_t template_cap(void) {   // ISH_TEMPLATE_KB, 0: off
+    static size_t cap = SIZE_MAX;
+    if (cap == SIZE_MAX) { const char *v = getenv("ISH_TEMPLATE_KB"); cap = (v ? (size_t) atol(v) : 8192) * 1024; }
+    return cap;
+}
+static uint64_t template_hash(addr_t ip, uint32_t first) { uint64_t h = (ip ^ (uint64_t) first << 32) * 0x9E3779B97F4A7C15ull; return h ^ h >> 29; }
+static void template_put(struct template *t) {
+    if (t && atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) == 1) {
+        atomic_fetch_sub_explicit(&template_bytes, t->bytes, memory_order_relaxed);
+        free(t);
+    }
+}
+// Held for a few pointer moves only.
+static void template_lock(unsigned set) { while (atomic_exchange_explicit(&template_set[set].busy, true, memory_order_acquire)) sched_yield(); }
+static void template_unlock(unsigned set) { atomic_store_explicit(&template_set[set].busy, false, memory_order_release); }
+static void template_drop_set(unsigned set) {
+    struct template *old[TEMPLATE_WAYS];
+    template_lock(set);
+    memcpy(old, template_set[set].way, sizeof old);
+    memset(template_set[set].way, 0, sizeof template_set[set].way);
+    template_unlock(set);
+    for (unsigned i = 0; i < TEMPLATE_WAYS; i++) template_put(old[i]);
+}
+
+static const uint32_t *template_words(const struct template *t) {
+    return (const uint32_t *) ((const char *) &t->data[t->size] + t->fault_pc_count * sizeof(struct fiber_fault_pc) + t->pending_bytes);
+}
+static bool template_matches(const struct template *t, struct tlb *tlb) {
+    const uint32_t *want = template_words(t);
+    for (unsigned i = 0; i < t->runs; i++) {
+        uint32_t now[sizeof(((struct gen_reads *) 0)->word) / 4];
+        if (!tlb_read_exec(tlb, t->run[i].addr, now, t->run[i].count * 4) || memcmp(now, want, t->run[i].count * 4)) return false;
+        want += t->run[i].count;
+    }
+    return true;
+}
+static struct fiber_block *template_copy(const struct template *t) {
+    size_t code = t->size * sizeof(unsigned long), pcs = t->fault_pc_count * sizeof(struct fiber_fault_pc);
+    struct gen_state state = {.ip = t->end_ip, .size = t->size, .capacity = t->size, .jump_ip = {t->jump_ip[0], t->jump_ip[1]},
+        .block_patch_ip = t->block_patch_ip, .internal_continue_count = t->internal_continue_count,
+        .fault_pc_count = t->fault_pc_count, .fault_pc_capacity = t->fault_pc_count};
+    struct fiber_block *block = state.block = malloc(sizeof(*block) + code + pcs + t->pending_bytes);
+    if (!block) return NULL;
+    memcpy(state.internal_continue_patch_ip, t->internal_continue_patch_ip, sizeof state.internal_continue_patch_ip);
+    memcpy(state.internal_continue_target_ip, t->internal_continue_target_ip, sizeof state.internal_continue_target_ip);
+    memcpy(block->code, t->data, code + pcs + t->pending_bytes);
+    block->addr = t->ip;
+    block->one_piece = true;
+#ifdef ISH_JIT
+    jit_block_init(block);
+#endif
+    state.fault_pcs = t->fault_pc_count ? (struct fiber_fault_pc *) &block->code[t->size] : NULL;
+    gen_end(&state);
+    block->used = t->size + (pcs + t->pending_bytes) / sizeof(unsigned long);
+#ifdef ISH_JIT
+    if (t->pending_bytes) jit_pending_adopt(block, (char *) &block->code[t->size] + pcs);
+#endif
+    return block;
+}
+static struct fiber_block *template_find(uint64_t hash, addr_t ip, struct tlb *tlb, bool units) {
+    unsigned set = hash % TEMPLATE_SETS;
+    struct template *t[TEMPLATE_WAYS];
+    unsigned n = 0;
+    template_lock(set);
+    for (unsigned i = 0; i < TEMPLATE_WAYS; i++) {
+        struct template *w = template_set[set].way[i];
+        if (!w || template_set[set].tag[i] != (uint16_t) (hash >> 48) || w->ip != ip || w->units != units) continue;
+        atomic_fetch_add_explicit(&w->refs, 1, memory_order_relaxed);
+        t[n++] = w;
+    }
+    template_unlock(set);
+    struct fiber_block *block = NULL;
+    for (unsigned i = 0; i < n; i++) {
+        if (!block && template_matches(t[i], tlb)) block = template_copy(t[i]);
+        template_put(t[i]);
+    }
+    if (block) atomic_fetch_add_explicit(&asbestos_stat_template_hits, 1, memory_order_relaxed);
+    return block;
+}
+// state: finished but before gen_end() turns offsets into pointers.
+static struct template *template_begin(const struct gen_state *state, addr_t ip, bool units) {
+    const struct gen_reads *r = state->reads;
+    if (r->overflow || state->oom) return NULL;
+    // The JIT's part is known after jit_block(): one packed unit (20 bytes) per
+    // instruction at most, and its header.
+    size_t room = units ? 8 + (r->words + 1) * 20 : 0;
+    size_t bytes = sizeof(struct template) + state->size * sizeof(unsigned long) + state->fault_pc_count * sizeof(struct fiber_fault_pc) + room + r->words * 4;
+    struct template *t = malloc(bytes);
+    if (!t) return NULL;
+    *t = (struct template) {.refs = 1, .ip = ip, .end_ip = state->ip, .bytes = (uint32_t) bytes, .size = state->size,
+        .fault_pc_count = state->fault_pc_count, .jump_ip = {state->jump_ip[0], state->jump_ip[1]}, .block_patch_ip = state->block_patch_ip,
+        .internal_continue_count = state->internal_continue_count, .units = units, .runs = r->runs, .words = r->words};
+    memcpy(t->internal_continue_patch_ip, state->internal_continue_patch_ip, sizeof t->internal_continue_patch_ip);
+    memcpy(t->internal_continue_target_ip, state->internal_continue_target_ip, sizeof t->internal_continue_target_ip);
+    memcpy(t->run, r->run, sizeof t->run);
+    memcpy(t->data, state->block->code, state->size * sizeof(unsigned long));
+    if (state->fault_pc_count) memcpy(&t->data[state->size], state->fault_pcs, state->fault_pc_count * sizeof(struct fiber_fault_pc));
+    return t;
+}
+static void template_finish(struct template *t, const struct gen_reads *r, const struct fiber_block *block, uint64_t hash) {
+    char *end = (char *) &t->data[t->size] + t->fault_pc_count * sizeof(struct fiber_fault_pc);
+#ifdef ISH_JIT
+    if (t->units) {
+        size_t bytes = (jit_pending_size(block) + 7) & ~(size_t) 7;
+        if (!bytes || bytes > 8 + (r->words + 1) * 20) { free(t); return; }
+        jit_pending_copy(block, end);
+        t->pending_bytes = (uint32_t) bytes;
+        end += bytes;
+    }
+#else
+    (void) block;
+#endif
+    memcpy(end, r->word, r->words * 4);
+    atomic_fetch_add_explicit(&template_bytes, t->bytes, memory_order_relaxed);
+    unsigned set = hash % TEMPLATE_SETS;
+    template_lock(set);
+    unsigned way = 0;
+    while (way < TEMPLATE_WAYS && template_set[set].way[way]) way++;
+    if (way == TEMPLATE_WAYS) way = template_set[set].next++ % TEMPLATE_WAYS;
+    struct template *old = template_set[set].way[way];
+    template_set[set].way[way] = t;
+    template_set[set].tag[way] = (uint16_t) (hash >> 48);
+    template_unlock(set);
+    template_put(old);
+    atomic_fetch_add_explicit(&asbestos_stat_template_made, 1, memory_order_relaxed);
+    for (unsigned n = 0; n < 64 && atomic_load_explicit(&template_bytes, memory_order_relaxed) > template_cap(); n++) {
+        unsigned victim = atomic_fetch_add_explicit(&template_hand, 1, memory_order_relaxed) % TEMPLATE_SETS;
+        if (victim != set) template_drop_set(victim);
+    }
+}
+
 static struct fiber_block *fiber_block_compile(addr_t ip, struct tlb *tlb) {
     static unsigned long long recompiles, distinct_spaces;
     if (blockstat_on()) {
@@ -1096,10 +1288,35 @@ static struct fiber_block *fiber_block_compile(addr_t ip, struct tlb *tlb) {
     code_seen_note(tlb->mmu->asbestos, PAGE(ip));
     code_seen_note(tlb->mmu->asbestos, PAGE(ip + PAGE_SIZE - 1));
     TRACE("%d %08x --- compiling:\n", current_pid(), ip);
-    gen_start(ip, &state);
 #ifdef ISH_JIT
     struct jit_units *units = jit_units_begin();
+    bool with_units = units != NULL, reusable = !with_units || jit_defers();
+#else
+    const bool with_units = false, reusable = true;
 #endif
+    struct gen_reads reads;
+    bool record = false;
+    uint64_t hash = 0;
+    if (reusable && template_cap() && !g_trace_highbits && !g_trace_guest_pc) {
+        // Memory pressure empties the translations; these go with them.
+        unsigned pressure = atomic_load_explicit(&asbestos_pressure_gen, memory_order_relaxed);
+        if (atomic_exchange_explicit(&template_pressure, pressure, memory_order_relaxed) != pressure)
+            for (unsigned i = 0; i < TEMPLATE_SETS; i++) template_drop_set(i);
+        uint32_t first;
+        if (tlb_read_exec(tlb, ip, &first, sizeof first)) {
+            hash = template_hash(ip, first);
+            if (template_was_seen(hash)) {
+                struct fiber_block *copy = template_find(hash, ip, tlb, with_units);
+                if (copy) return copy;
+                record = true;
+            }
+        }
+    }
+    gen_start(ip, &state);
+    if (record) {
+        reads.runs = reads.words = 0; reads.overflow = false;
+        state.reads = &reads;
+    }
     while (!state.oom) {
 #ifdef ISH_JIT
         struct jit_step step = jit_step_begin(&state);
@@ -1131,6 +1348,7 @@ static struct fiber_block *fiber_block_compile(addr_t ip, struct tlb *tlb) {
         free(state.block);
         return NULL;
     }
+    struct template *template = state.reads ? template_begin(&state, ip, with_units) : NULL;
     gen_end(&state);
     assert(state.ip - ip <= PAGE_SIZE);
 #ifdef GUEST_ARM64
@@ -1146,6 +1364,7 @@ static struct fiber_block *fiber_block_compile(addr_t ip, struct tlb *tlb) {
 #ifdef ISH_JIT
     jit_block(state.block, units);
 #endif
+    if (template) template_finish(template, &reads, state.block, hash);
     return state.block;
 }
 
@@ -1201,13 +1420,16 @@ static void fiber_block_retire(struct asbestos *asbestos, struct fiber_block *bl
     atomic_fetch_add_explicit(&asbestos_stat_retired_bytes, bytes, memory_order_relaxed);
 }
 
-static void fiber_block_free(struct asbestos *asbestos, struct fiber_block *block) {
-    fiber_block_disconnect(asbestos, block);
+static void fiber_block_release(struct fiber_block *block) {
 #ifdef ISH_JIT
     jit_block_free(block);
 #endif
-    free(block->fault_pcs);
+    if (!block->one_piece) free(block->fault_pcs);
     free(block);
+}
+static void fiber_block_free(struct asbestos *asbestos, struct fiber_block *block) {
+    fiber_block_disconnect(asbestos, block);
+    fiber_block_release(block);
 }
 
 static void fiber_free_jetsam(struct asbestos *asbestos) {
@@ -1216,11 +1438,7 @@ static void fiber_free_jetsam(struct asbestos *asbestos) {
     list_for_each_entry_safe(&asbestos->jetsam, block, tmp, jetsam) {
         freed++;
         list_remove(&block->jetsam);
-#ifdef ISH_JIT
-        jit_block_free(block);
-#endif
-        free(block->fault_pcs);
-        free(block);
+        fiber_block_release(block);
     }
     atomic_fetch_sub_explicit(&asbestos_stat_retired_bytes, asbestos->retired_bytes, memory_order_relaxed);
     asbestos->retired_bytes = 0;
@@ -1229,9 +1447,9 @@ static void fiber_free_jetsam(struct asbestos *asbestos) {
 }
 
 void asbestos_collect(struct asbestos *asbestos) {
-    lock(&asbestos->lock);
-    bool needed = asbestos->retired_bytes >= (4u << 20);
-    unlock(&asbestos->lock);
+    // Unlocked look, every system call passes here: a stale answer only means
+    // collecting one call earlier or later.
+    bool needed = __atomic_load_n(&asbestos->retired_bytes, __ATOMIC_RELAXED) >= (4u << 20);
     bool expected = false;
     if (!needed || !atomic_compare_exchange_strong(&asbestos->collecting, &expected, true)) return;
     // Stop new execution slices before waiting for existing readers. Readers
@@ -1531,10 +1749,8 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
 
         // Check if page table changed (mmap/munmap by another thread) EVERY BLOCK.
         if (tlb->mem_changes != __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE)) {
-            tlb_flush(tlb);
-            memset(cache, 0, sizeof(tlb->block_cache));
-            tlb->block_cache_gen = asbestos_invalidate_gen_load(asbestos);
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+            // Blocks are dropped through invalidate_gen at the top of the loop.
+            tlb_changed(tlb);
             frame->last_block = NULL;
         }
 
@@ -1629,7 +1845,10 @@ int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         unsigned pressure = atomic_load_explicit(&asbestos_pressure_gen, memory_order_relaxed);
         bool cap = asbestos->flush_requested || pressure != asbestos->pressure_seen, idle = false;
         if (pressure != asbestos->pressure_seen) { asbestos->pressure_seen = pressure; atomic_fetch_add_explicit(&asbestos_stat_pressure_flushes, 1, memory_order_relaxed); }
-        if (!cap && code_idle_ms() && asbestos_code_bytes(asbestos) > (4u << 20))
+        if (asbestos->inserted) {
+            asbestos->inserted = false;
+            asbestos->last_insert_ms = asbestos_now_ms();
+        } else if (!cap && code_idle_ms() && asbestos_code_bytes(asbestos) > (4u << 20))
             idle = asbestos_now_ms() - asbestos->last_insert_ms > code_idle_ms();
         if (cap || idle) {
             asbestos->flush_requested = false;
@@ -1639,10 +1858,7 @@ int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         }
     }
 
-    lock(&asbestos->lock);
-    if (!list_empty(&asbestos->jetsam)) {
-        unlock(&asbestos->lock);
-
+    if (__atomic_load_n(&asbestos->jetsam.next, __ATOMIC_RELAXED) != &asbestos->jetsam) {   // rechecked under the lock
         // This runs while task_run_current still holds mem->lock for reading.
         // Do not block here: a concurrent page-fault handler may be queued for
         // mem->lock write, which makes new/read re-entry block on glibc's
@@ -1653,8 +1869,6 @@ int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             unlock(&asbestos->lock);
             write_wrunlock(&asbestos->jetsam_lock);
         }
-    } else {
-        unlock(&asbestos->lock);
     }
 
     return interrupt;

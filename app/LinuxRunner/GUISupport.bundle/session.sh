@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 session=$1
 mode=$2
 . ./xorg-native.sh
+. ./wayland-native.sh
 case "$session" in session-????????-????-????-????-????????????|/home/mobile/Downloads/.linuxrunner/gui/session-????????-????-????-????-????????????) ;; *) echo 'Invalid session'; exit 2;; esac
 case "$mode" in test|xterm|qt|custom|desktop) ;; *) exit 2;; esac
 case "$session" in /*) ;; *) session="$PWD/$session";; esac
@@ -193,7 +194,7 @@ lr_session_start_ms=$(lr_ms); lr_stage_ms=$lr_session_start_ms
 lr_stage() { lr_now=$(lr_ms); echo "DESKTOP_STARTUP: stage=$1 at_ms=$((lr_now - lr_session_start_ms)) duration_ms=$((lr_now - lr_stage_ms))${2:+ $2}"; lr_stage_ms=$lr_now; }
 cleanup() {
     trap - EXIT HUP INT TERM
-    touch "$session/stop"
+    [ -e "$session/stop" ] || touch "$session/stop" 2>/dev/null || true
     # Generic custom apps get a separate guest session/process group. Never
     # signal the CLI's group or guest init; children retain the owned group ID.
     if [ -n "$appgroup" ] && [ "$appgroup" -gt 1 ] && [ "$(cat "$session/application-group" 2>/dev/null || true)" = "$appgroup" ]; then
@@ -339,6 +340,10 @@ echo "GUI_CAPTURE: shared-images=$shm_mode"
 # Wayfire draws into this X server through MIT-SHM (wlroots' X11 backend with its
 # software renderer); x11vnc keeps the capture path chosen above.
 [ "$mode" != desktop ] || [ "$desktop_environment" != wayfire ] || shm_switch=+extension
+wayland_desktop=no
+if [ "$mode" = desktop ] && lr_wayland_desktop "$desktop_environment" start; then
+    wayland_desktop=yes; shm_switch=+extension   # both draw through MIT-SHM too
+fi
 export XDG_SESSION_TYPE=x11
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-xcb}
 export QT_FORCE_STDERR_LOGGING=${QT_FORCE_STDERR_LOGGING:-1}
@@ -386,6 +391,12 @@ fi
 export XAUTHORITY="$session/authority"
 umask 077
 xauth -f "$XAUTHORITY" add "$DISPLAY" . "$(cat "$session/cookie")"
+# Shared screen: Xvfb keeps its picture in a shared memory segment that the app
+# reads directly, so the software desktop is shown without x11vnc polling and
+# encoding it in emulated code. The app draws the pointer from the cursor shape
+# x11vnc reports; -nocursor keeps Xvfb from also painting one into the picture.
+shared_screen=no
+if [ "$xorg_gpu" != 1 ] && [ "$(cat "$session/direct-scanout" 2>/dev/null || true)" = enabled ]; then shared_screen=yes; fi
 start_x_display() {
     if [ "$xorg_gpu" = 1 ]; then
         cp ./steamos-xorg.conf "$session/xorg.conf"
@@ -396,7 +407,9 @@ start_x_display() {
     else
         echo xvfb-software > "$session/display-backend"
         echo "GUI_SESSION: starting X.Org software display, ${width}x${height}, no JIT"
-        Xvfb "$DISPLAY" -screen 0 "${width}x${height}x24" -nolisten tcp -auth "$XAUTHORITY" "$shm_switch" MIT-SHM "$glx_switch" GLX > "$session/xvfb.log" 2>&1 & xpid=$!
+        shared_options=
+        [ "$shared_screen" != yes ] || shared_options='-shmem -nocursor'
+        Xvfb "$DISPLAY" -screen 0 "${width}x${height}x24" $shared_options -nolisten tcp -auth "$XAUTHORITY" "$shm_switch" MIT-SHM "$glx_switch" GLX > "$session/xvfb.log" 2>&1 & xpid=$!
     fi
 }
 wait_x_display() {
@@ -417,6 +430,13 @@ wait_x_display() {
 start_x_display
 x_ready=0
 if wait_x_display; then x_ready=1; fi
+if [ "$x_ready" = 0 ] && [ "$shared_screen" = yes ] && [ ! -f "$session/stop" ]; then
+    echo 'GUI_SESSION: shared screen unavailable; starting Xvfb with a private one'
+    kill "$xpid" 2>/dev/null || true; wait "$xpid" 2>/dev/null || true
+    shared_screen=no
+    start_x_display
+    if wait_x_display; then x_ready=1; fi
+fi
 # The client-side GL qualification (glxinfo) loads the whole Mesa driver a
 # second time, seconds under the interpreter. Once it has passed for this exact
 # Mesa driver, Xorg binary and runtime, later starts verify the server side
@@ -458,7 +478,7 @@ if [ "$native_xorg" = 1 ]; then
         rm -f "$xorg_qualified_marker"
         echo 'GUI_GRAPHICS: native Xorg failed qualification; retaining logs and falling back once to Xvfb'
         kill "$xpid" 2>/dev/null || true; wait "$xpid" 2>/dev/null || true
-        native_xorg=0; xorg_gpu=0
+        native_xorg=0; xorg_gpu=0; shared_screen=no
         unset LR_GUI_NATIVE_VIRGL
         export LIBGL_ALWAYS_SOFTWARE=1
         start_x_display
@@ -601,6 +621,17 @@ if [ "$xorg_gpu" = 1 ] && [ "$(cat "$session/direct-scanout" 2>/dev/null || true
     [ ! -f "$session/vnc-direct-legacy" ] || vnc_timing_options="-noxdamage -defer 20 -wait 100 -wait_ui 5"
     echo 'GUI_VNC: direct GPU scanout presentation requested; x11vnc polls at input rate only, never while dragging'
 fi
+# Shared screen: the same division of work for the software display.
+if [ "$shared_screen" = yes ] && [ "$xorg_gpu" != 1 ]; then
+    screen_segment=$(sed -n 's/^screen 0 shmid \([0-9][0-9]*\).*/\1/p' "$session/xvfb.log" 2>/dev/null | head -n 1)
+    if [ -n "$screen_segment" ]; then
+        printf '%s\n' "$screen_segment" > "$session/shared-screen.new" && mv "$session/shared-screen.new" "$session/shared-screen"
+        if [ ! -f "$session/vnc-timing" ] || [ "$vnc_timing" = default ]; then
+            vnc_timing_options="-noxdamage -defer 20 -wait 100 -wait_ui 5 -nodragging -nowireframe -noscrollcopyrect"
+        fi
+        echo "GUI_VNC: shared screen segment=$screen_segment; the app reads the picture, x11vnc carries input"
+    fi
+fi
 echo "GUI_VNC: timing=$vnc_timing options=$vnc_timing_options"
 vnc_lifetime="-once -timeout 60"
 # -shared: RDP Mode's local bridge (modes.sh) views the same desktop
@@ -620,6 +651,8 @@ case "$mode:$(cat "$session/desktop-environment" 2>/dev/null)" in
     desktop:hyprland) if command -v Hyprland >/dev/null && [ -c /dev/dri/card0 ]; then vnc_cursor_option=-nocursor; fi;;
     desktop:wayfire) if [ -c /dev/dri/card1 ] && command -v wayfire >/dev/null; then vnc_cursor_option=-nocursor; fi;;
 esac
+# GNOME's viewer shows Mutter's own pointer inside the picture.
+[ "$wayland_desktop:$desktop_environment" != yes:gnome ] || vnc_cursor_option=-nocursor
 [ -z "$vnc_cursor_option" ] || echo 'GUI_SESSION: pointer=compositor (x11vnc draws none)'
 start_transport() {
     # A login/profile hook can inherit the previous desktop's Wayland socket.
@@ -680,9 +713,33 @@ application_live() {
 # Every end is reported as DESKTOP_EXIT component=… exit_code=… reason=….
 lr_exit() { echo "DESKTOP_EXIT: component=$1 exit_code=${2:-unknown} reason=$3"; }
 lr_status() { code=0; wait "$1" 2>/dev/null || code=$?; if [ "$code" -gt 128 ] && [ "$code" -lt 160 ]; then echo "$code signal=$((code - 128))"; else echo "$code"; fi; }
+# While the app shows the picture itself (viewer-direct, written by the viewer:
+# the shared screen or the GPU scanout), nobody looks at x11vnc's copy, so it
+# captures once a second. Input, cursor and clipboard keep their normal rate.
+# RDP Mode shows x11vnc's picture: full rate while it runs.
+capture_rate=full
+tune_capture() {
+    want=full
+    if [ -f "$session/viewer-direct" ]; then
+        want=slow
+        if [ -s /run/linuxrunner-modes/rdp.pid ] && read -r rdp_pid < /run/linuxrunner-modes/rdp.pid && kill -0 "$rdp_pid" 2>/dev/null; then want=full; fi
+    fi
+    [ "$want" != "$capture_rate" ] || return 0
+    capture_rate=$want
+    if [ "$want" = slow ]; then slow_fb=1; else slow_fb=0; fi
+    ( unset WAYLAND_DISPLAY; export XDG_SESSION_TYPE=x11
+      exec timeout 20 x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -sync -R "slow_fb:$slow_fb" ) > "$session/capture-rate.log" 2>&1 || true
+    echo "GUI_VNC: capture=$want"
+}
+. ./session-wait.sh
 transport_restarts=0 app_exit_code=
 while :; do
-    while [ ! -f "$session/stop" ] && application_live && kill -0 "$xpid" 2>/dev/null && kill -0 "$vpid" 2>/dev/null && { [ "$mode" = desktop ] || kill -0 "$wpid" 2>/dev/null; }; do sleep .2; done
+    while [ ! -f "$session/stop" ] && tune_capture && application_live && kill -0 "$xpid" 2>/dev/null && kill -0 "$vpid" 2>/dev/null && { [ "$mode" = desktop ] || kill -0 "$wpid" 2>/dev/null; }; do
+        # Five seconds at most: capture rate and a handed-off application are
+        # checked by this loop, everything else ends the wait at once.
+        if [ -n "$apid" ]; then wait_ms=5000; else wait_ms=1000; fi
+        lr_wait "$wait_ms" .2 "f:$session/stop" "p:$xpid" "p:$vpid" ${apid:+"p:$apid"} $([ "$mode" = desktop ] || echo "p:$wpid") || true
+    done
     if [ -f "$session/stop" ]; then lr_exit session 0 user-stop; break; fi
     if ! application_live; then
         lr_exit "${mode}-application" "${app_exit_code:-unknown}" "application-exited (its log: application.log; compositor logs in the session directory)"; break
@@ -698,7 +755,7 @@ while :; do
     if [ "$mode" = desktop ] && [ "$transport_restarts" -lt 3 ]; then
         transport_restarts=$((transport_restarts + 1))
         lr_exit transport "$status" "transport-exited; restarting it ($transport_restarts/3), desktop kept"
-        start_transport; continue
+        capture_rate=full; start_transport; continue
     fi
     lr_exit transport "$status" transport-failed; break
 done

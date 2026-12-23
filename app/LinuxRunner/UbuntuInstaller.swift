@@ -1,16 +1,22 @@
 import Foundation
 
-// Canonical Ubuntu Base ARM64. SHA-256 is pinned from Ubuntu's signed
-// 24.04.5 SHA256SUMS (CD image signing key 843938DF228D22F7B3742BC0D94AA3F0EFE21092).
+// Canonical Ubuntu Base ARM64. Each SHA-256 is pinned from Ubuntu's signed
+// SHA256SUMS (CD image signing key 843938DF228D22F7B3742BC0D94AA3F0EFE21092).
 // APT retains the image's official signed Ubuntu repositories.
-enum UbuntuImage {
-    static let version = "24.04.5"
-    static let filename = "ubuntu-base-24.04.5-base-arm64.tar.gz"
-    static let url = URL(string: "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" + filename)!
-    static let bytes: Int64 = 29_936_675
-    static let sha256 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
+struct UbuntuImage {
+    let version: String, series: String, filename: String, bytes: Int64, sha256: String
+    var url: URL { URL(string: "https://cdimage.ubuntu.com/ubuntu-base/releases/\(series)/release/" + filename)! }
 
-    static func verify(_ file: URL) throws {
+    /// Ubuntu 26.04 LTS (Resolute Raccoon): what "Ubuntu" installs.
+    static let resolute = UbuntuImage(version: "26.04.1", series: "26.04", filename: "ubuntu-base-26.04.1-base-arm64.tar.gz",
+                                      bytes: 35_092_106, sha256: "5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd")
+    /// Ubuntu 24.04 LTS (Noble Numbat): the base Pop!_OS 24.04 and Zorin OS 18
+    /// are built on. Their repositories hold packages for this release only.
+    static let noble = UbuntuImage(version: "24.04.5", series: "24.04", filename: "ubuntu-base-24.04.5-base-arm64.tar.gz",
+                                   bytes: 29_936_675, sha256: "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2")
+    static func base(for flavor: UbuntuFlavor?) -> UbuntuImage { flavor == nil ? .resolute : .noble }
+
+    func verify(_ file: URL) throws {
         var file = file
         file.removeAllCachedResourceValues()
         let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -22,7 +28,7 @@ enum UbuntuImage {
     }
 }
 
-/// Ubuntu-based distributions installed from the same verified Ubuntu Base
+/// Ubuntu-based distributions installed from the verified Ubuntu 24.04 Base
 /// image; their own signed repositories are layered at first desktop setup
 /// (GUISupport.bundle/initialize-<id>.sh). distributionID stays "ubuntu" so
 /// every Ubuntu code path applies; `flavor` records which one it is.
@@ -46,7 +52,7 @@ private final class UbuntuCancellation: @unchecked Sendable {
 }
 
 @MainActor final class UbuntuInstaller: ObservableObject {
-    @Published var message = "Ubuntu Linux \(UbuntuImage.version) ARM64 · official image"
+    @Published var message = "Ubuntu Linux \(UbuntuImage.resolute.version) ARM64 · official image"
     @Published var fraction = 0.0 { didSet { if let longTask { LongTaskCenter.shared.update(longTask, detail: message, fraction: fraction) } } }
     private var longTask: String?
     private func trackLongTask(_ title: String) {
@@ -64,14 +70,14 @@ private final class UbuntuCancellation: @unchecked Sendable {
 
     /// nil installs Ubuntu itself.
     var flavor: UbuntuFlavor?
-    private var displayName: String { flavor.map { "\($0.name) \($0.version)" } ?? "Ubuntu Linux \(UbuntuImage.version)" }
+    private var displayName: String { flavor.map { "\($0.name) \($0.version)" } ?? "Ubuntu Linux \(UbuntuImage.resolute.version)" }
 
     func install(completion: @escaping (LinuxEnvironment) -> Void) {
         guard !running else { return }
         guard !Self.installing else { failure = "Ubuntu Setup is already running."; return }
         Self.installing = true
         running = true; failure = nil; fraction = 0; cancellation = UbuntuCancellation()
-        let token = cancellation
+        let token = cancellation, base = UbuntuImage.base(for: flavor)
         UserDefaults.standard.set(true, forKey: "InstallerActive")
         operation = Task {
             defer { Self.installing = false; running = false; UserDefaults.standard.set(false, forKey: "InstallerActive") }
@@ -79,7 +85,7 @@ private final class UbuntuCancellation: @unchecked Sendable {
                 let fm = FileManager.default
                 let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("UbuntuInstaller-v1", isDirectory: true)
                 try fm.createDirectory(at: cache, withIntermediateDirectories: true)
-                let image = cache.appendingPathComponent(UbuntuImage.filename)
+                let image = cache.appendingPathComponent(base.filename)
                 let storage = try LRRuntimeBridge.managedStorageURL().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeSupportsCaseSensitiveNamesKey])
                 let available = storage.volumeAvailableCapacityForImportantUsage ?? 0
                 guard available >= 2_000_000_000 else { throw UbuntuInstallError.failure("Ubuntu needs at least 2 GB free for download and import. Desktop packages need additional space.") }
@@ -87,21 +93,21 @@ private final class UbuntuCancellation: @unchecked Sendable {
                     throw UbuntuInstallError.failure("This storage volume cannot preserve separate Linux filenames that differ only in case. Ubuntu was not installed; existing environments are preserved.")
                 }
                 message = "Checking cached Ubuntu image"
-                let valid = await Task.detached(priority: .utility) { (try? UbuntuImage.verify(image)) != nil }.value
+                let valid = await Task.detached(priority: .utility) { (try? base.verify(image)) != nil }.value
                 if !valid {
-                    message = "Downloading Ubuntu Linux \(UbuntuImage.version) ARM64"
-                    let partial = cache.appendingPathComponent(UbuntuImage.filename + ".partial")
-                    try await FedoraImageDownload.fetch(from: UbuntuImage.url, bytes: UbuntuImage.bytes, to: partial, distributionName: "Ubuntu") { offset, retrying in
+                    message = "Downloading Ubuntu Linux \(base.version) ARM64"
+                    let partial = cache.appendingPathComponent(base.filename + ".partial")
+                    try await FedoraImageDownload.fetch(from: base.url, bytes: base.bytes, to: partial, distributionName: "Ubuntu") { offset, retrying in
                         Task { @MainActor in
                             guard self.running, !token.check(), self.fraction < 0.7 else { return }
-                            self.fraction = max(self.fraction, Double(offset) / Double(UbuntuImage.bytes) * 0.7)
-                            self.message = retrying ? "Reconnecting to Ubuntu. Downloaded segments are saved." : "Downloading Ubuntu Linux \(UbuntuImage.version) ARM64"
+                            self.fraction = max(self.fraction, Double(offset) / Double(base.bytes) * 0.7)
+                            self.message = retrying ? "Reconnecting to Ubuntu. Downloaded segments are saved." : "Downloading Ubuntu Linux \(base.version) ARM64"
                         }
                     }
                     fraction = 0.7
                     message = "Verifying Ubuntu's image"
                     do {
-                        try await Task.detached(priority: .utility) { try UbuntuImage.verify(partial) }.value
+                        try await Task.detached(priority: .utility) { try base.verify(partial) }.value
                     } catch {
                         try? fm.removeItem(at: partial)
                         throw error
@@ -112,13 +118,13 @@ private final class UbuntuCancellation: @unchecked Sendable {
                 }
                 if token.check() { throw CancellationError() }
                 let root = (flavor?.rawValue ?? "ubuntu") + "-" + UUID().uuidString.lowercased()
-                let metadata = ["distributionID": "ubuntu", "distribution": "Ubuntu Linux", "version": UbuntuImage.version,
-                                "packageManager": "apt", "defaultShell": "/bin/bash", "image": UbuntuImage.filename,
-                                "imageSHA256": UbuntuImage.sha256, "source": UbuntuImage.url.absoluteString,
+                let metadata = ["distributionID": "ubuntu", "distribution": "Ubuntu Linux", "version": base.version,
+                                "packageManager": "apt", "defaultShell": "/bin/bash", "image": base.filename,
+                                "imageSHA256": base.sha256, "source": base.url.absoluteString,
                                 "flavor": flavor?.rawValue ?? ""]
                 message = "Extracting isolated Ubuntu filesystem"; fraction = 0.7
                 try await Task.detached(priority: .utility) {
-                    try LRRuntimeBridge.importVerifiedEnvironment(image, root: root, sha256: UbuntuImage.sha256, metadata: metadata,
+                    try LRRuntimeBridge.importVerifiedEnvironment(image, root: root, sha256: base.sha256, metadata: metadata,
                         progress: { value, text in Task { @MainActor in
                             guard self.running, !token.check(), self.fraction < 1 else { return }
                             self.fraction = max(self.fraction, 0.7 + value * 0.3); self.message = text
@@ -128,7 +134,7 @@ private final class UbuntuCancellation: @unchecked Sendable {
                 var environment = LinuxEnvironment(name: "\(displayName) ARM64", rootfsName: root)
                 environment.distribution = flavor?.name ?? "Ubuntu Linux"; environment.distributionID = "ubuntu"
                 environment.flavor = flavor?.rawValue
-                environment.rootfsVersion = UbuntuImage.version; environment.packageManager = "apt"; environment.defaultShell = "/bin/bash"
+                environment.rootfsVersion = base.version; environment.packageManager = "apt"; environment.defaultShell = "/bin/bash"
                 environment.installationState = "Imported; first-start validation pending"
                 environment.guiAvailability = "Not installed"; environment.desktopAvailability = "Not installed"
                 completion(environment)

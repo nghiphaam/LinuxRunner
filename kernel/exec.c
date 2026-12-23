@@ -530,9 +530,15 @@ static inline ssize_t user_strlen(addr_t p) {
 }
 
 static inline int user_memset(addr_t start, byte_t val, dword_t len) {
-    while (len--)
-        if (user_put(start++, val))
+    char chunk[512];
+    memset(chunk, val, sizeof(chunk));
+    while (len) {
+        dword_t part = len < sizeof(chunk) ? len : sizeof(chunk);
+        if (user_write(start, chunk, part))
             return 1;
+        start += part;
+        len -= part;
+    }
     return 0;
 }
 

@@ -676,7 +676,10 @@ static int sockaddr_map_v4_for_v6(struct fd *sock, void *sockaddr, uint_t *socka
     int v6only = 0; socklen_t optlen = sizeof(v6only);
     if (getsockopt(sock->real_fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, &optlen) == 0 && v6only)
         return v6only_err;
-    struct sockaddr_in6 mapped = {.sin6_len = sizeof(struct sockaddr_in6), .sin6_family = AF_INET6, .sin6_port = in->sin_port};
+    struct sockaddr_in6 mapped = {.sin6_family = AF_INET6, .sin6_port = in->sin_port};
+#ifdef __APPLE__
+    mapped.sin6_len = sizeof(mapped);
+#endif
     mapped.sin6_addr.s6_addr[10] = 0xff;
     mapped.sin6_addr.s6_addr[11] = 0xff;
     memcpy(&mapped.sin6_addr.s6_addr[12], &in->sin_addr, 4);
@@ -779,7 +782,10 @@ int_t sys_connect(fd_t sock_fd, addr_t sockaddr_addr, uint_t sockaddr_len) {
         if (user_get(sockaddr_addr, family))
             return _EFAULT;
         if (family == 0 /* AF_UNSPEC */) {
-            struct sockaddr unspec = {.sa_len = sizeof(struct sockaddr), .sa_family = AF_UNSPEC};
+            struct sockaddr unspec = {.sa_family = AF_UNSPEC};
+#ifdef __APPLE__
+            unspec.sa_len = sizeof(unspec);
+#endif
             if (connect(sock->real_fd, &unspec, sizeof(unspec)) < 0 &&
                     errno != EAFNOSUPPORT && errno != EINVAL && errno != ENOTCONN)
                 return errno_map();

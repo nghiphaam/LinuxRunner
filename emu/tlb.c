@@ -10,10 +10,20 @@ void tlb_refresh(struct tlb *tlb, struct mmu *mmu) {
     if (tlb->mmu == mmu && tlb->mem_changes == mmu->changes)
         return;
 
-    bool mmu_changed = (tlb->mmu != mmu);
-    bool mappings_changed = (tlb->mmu == mmu && tlb->mem_changes != mmu->changes);
+    // Same address space (pointer and epoch, see mem_init): entries filled
+    // before the change carry an older generation and no longer match, and the
+    // block caches follow asbestos->invalidate_gen, which every unmap or
+    // permission change that retires code advances. Nothing to clear: one page
+    // copied after a fork used to cost 320 KB of cleared caches here.
+    if (tlb->mmu == mmu && tlb->mem_changes >> MMU_EPOCH_SHIFT == mmu->changes >> MMU_EPOCH_SHIFT) {
+        tlb->dirty_page = TLB_PAGE_EMPTY;
+        tlb->mem_changes = mmu->changes;
+        return;
+    }
 
-    if (mmu_changed || mappings_changed) {
+    bool mmu_changed = (tlb->mmu != mmu);
+
+    {
         // The persistent threaded-code caches contain host pointers into guest-code
         // fiber blocks. They must be dropped whenever mappings change, not just
         // when the mmu pointer itself changes, because execve/remap paths can keep
@@ -42,6 +52,12 @@ void tlb_flush(struct tlb *tlb) {
     tlb->mem_changes = tlb->mmu->changes;
     for (unsigned i = 0; i < TLB_SIZE; i++)
         tlb->entries[i] = (struct tlb_entry) {.page = 1, .page_if_writable = 1};
+}
+
+// The mappings of this address space changed: older entries miss by themselves
+// (their gen), so only the generation moves.
+void tlb_changed(struct tlb *tlb) {
+    tlb->mem_changes = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE);
 }
 
 void tlb_free(struct tlb *tlb) {
@@ -97,6 +113,11 @@ bool __tlb_zero(struct tlb *tlb, addr_t addr, unsigned size) {
     return true;
 }
 
+// The page a write miss of this thread is being resolved for: its entry is
+// overwritten below, so a copy-on-write replacement of just that page needs no
+// new generation unless another thread shares the address space (memory.c).
+__thread page_t tlb_filling_page = BAD_PAGE;
+
 __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
     // Seqlock-style translate: snapshot mmu->changes BEFORE translating, then
     // verify it did not advance across the translation. If it did, another
@@ -115,10 +136,10 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type) {
     // change).
     for (int attempt = 0; ; attempt++) {
         gen = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE);
-        if (gen != tlb->mem_changes)
-            tlb_flush(tlb);
         tlb->mem_changes = gen;
+        tlb_filling_page = type == MEM_WRITE ? PAGE(addr) : BAD_PAGE;
         ptr = mmu_translate(tlb->mmu, TLB_PAGE(addr), type);
+        tlb_filling_page = BAD_PAGE;
         // Re-read after translate; if unchanged, ptr is consistent with `gen`.
         if (__atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE) == gen)
             break;

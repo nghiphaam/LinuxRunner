@@ -1,6 +1,8 @@
 #ifndef KERNEL_IPC_H
 #define KERNEL_IPC_H
 
+#include <stddef.h>
+
 struct mm;
 struct task;
 struct capture_shm_scope;
@@ -22,5 +24,8 @@ struct ipc_shm_usage {
     unsigned long long capture_segments, scopes, close_failures;
 };
 void ipc_shm_usage(struct ipc_shm_usage *usage);
+// Host descriptor of a live segment for a read-only host mapping, or -1. The
+// caller closes it; *size is the segment's fixed size in bytes.
+int ipc_shm_open_backing(int shmid, size_t *size);
 
 #endif

@@ -55,7 +55,6 @@ void LRSetDatalessMaterialization(void);
 + (int)prepareExchange:(NSString *)root;
 + (BOOL)assembleDebianPackages:(NSArray<NSString *> *)packages toArchive:(NSURL *)archive progress:(void (^)(double))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
 + (BOOL)installSteamOSFromImage:(NSURL *)image imageSHA256:(NSString *)imageSHA256 packages:(NSArray<NSURL *> *)packages packageSHA256:(NSArray<NSString *> *)packageSHA256 work:(NSURL *)work root:(NSString *)root metadata:(NSDictionary<NSString *, NSString *> *)metadata progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
-+ (BOOL)importVerifiedEnvironment:(NSURL *)archive root:(NSString *)root sha256:(NSString *)sha256 progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
 // Arch Linux ARM installer: repository database text (see lr_arch_read_database),
 // assembly of authenticated packages, and import with explicit metadata.
 + (nullable NSString *)readArchDatabase:(NSURL *)database error:(NSError **)error;
@@ -155,6 +154,21 @@ void LRSetDatalessMaterialization(void);
 + (BOOL)activeEnvironmentIsKali;
 + (BOOL)activeEnvironmentIsUbuntu;
 + (BOOL)activeEnvironmentIsVoid;
++ (nullable NSString *)activeUbuntuVersion;     // "26.04.1" from the running Ubuntu itself (it can be upgraded), nil elsewhere
+/// Ubuntu 24.04 LTS to 26.04 LTS in place (upgrade-ubuntu.sh). An interrupted
+/// upgrade reports itself as unfinished until it is continued.
++ (BOOL)ubuntuUpgradeAvailable;
++ (BOOL)ubuntuUpgradeUnfinished;
++ (void)upgradeUbuntu:(void (^)(NSString *stage))progress completion:(void (^)(NSError * _Nullable error))completion;
+/// The complete system kept from before the upgrade, or nil. "name": what it
+/// is ("Ubuntu 24.04.4 LTS"); "swapRequested": it starts at the next launch.
++ (nullable NSDictionary<NSString *, id> *)keptCopy:(NSString *)root;
++ (NSURL *)keptCopyURL:(NSString *)root;
+/// Exchanges the environment with its kept copy: at once when it is not
+/// mounted, otherwise at the next launch (NO withdraws that request).
++ (nullable NSError *)requestKeptCopySwap:(BOOL)swap environment:(NSString *)root;
++ (void)applyKeptCopySwapAtLaunch;             // before the root file system is mounted
++ (void)deleteKeptCopy:(NSString *)root completion:(void (^)(NSError * _Nullable error))completion;
 + (nullable NSString *)activeFlavor;            // "pop", "zorin" on the Ubuntu base; nil otherwise
 + (nullable NSString *)activeDistributionID;
 // Startup recovery (RuntimeBridge.m): safe mode after a failed start.

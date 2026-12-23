@@ -17,6 +17,9 @@ struct DebianManifest: Decodable {
     let version: String
     let architecture: String
     let repository: String
+    /// Debian's snapshot archive at this release. The live mirror deletes a
+    /// package file as soon as a point release replaces it; this keeps it.
+    let snapshot: String
     let downloadBytes: Int64
     let installedBytes: Int64
     let packages: [DebianPackage]
@@ -27,7 +30,8 @@ struct DebianManifest: Decodable {
         let pin = try String(contentsOf: bundle.appendingPathComponent("manifest.sha256")).trimmingCharacters(in: .whitespacesAndNewlines)
         guard digest == pin else { throw DebianInstallError.failure("Debian manifest integrity mismatch.") }
         let manifest = try JSONDecoder().decode(Self.self, from: data)
-        guard manifest.schema == 1, manifest.architecture == "arm64", manifest.repository == "https://deb.debian.org/debian/", !manifest.packages.isEmpty,
+        guard manifest.schema == 1, manifest.architecture == "arm64", manifest.repository == "https://deb.debian.org/debian/",
+              manifest.snapshot.range(of: "^https://snapshot\\.debian\\.org/archive/debian/[0-9]{8}T[0-9]{6}Z/$", options: .regularExpression) != nil, !manifest.packages.isEmpty,
               manifest.packages.allSatisfy({ $0.Filename.hasPrefix("pool/") && !$0.Filename.split(separator: "/").contains("..") && ["arm64", "all"].contains($0.Architecture) && $0.SHA256.count == 64 && Int64($0.Size) != nil && $0.Package.range(of: "^[a-z0-9][a-z0-9+.-]+$", options: .regularExpression) != nil }) else { throw DebianInstallError.failure("Unsupported Debian manifest.") }
         return manifest
     }
@@ -36,13 +40,94 @@ enum DebianInstallError: LocalizedError {
     case failure(String)
     var errorDescription: String? { switch self { case .failure(let text): return text } }
 }
+/// Downloads the pinned packages, several at a time. Every file must match the
+/// size and SHA-256 in the authenticated manifest, so it does not matter which
+/// server delivered it.
+enum DebianDownload {
+    static let parallel = 6
+    typealias Log = @Sendable (Int, String) -> Void
+
+    /// Returns the cached package files in manifest order.
+    static func fetch(_ manifest: DebianManifest, into cache: URL, log: @escaping Log,
+                      progress: @escaping @MainActor (_ finished: Int, _ package: String) -> Void) async throws -> [String] {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpMaximumConnectionsPerHost = parallel
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 600
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let packages = manifest.packages
+        try await withThrowingTaskGroup(of: Int.self) { group in
+            var next = 0, finished = 0
+            func start() {
+                guard next < packages.count else { return }
+                let index = next; next += 1
+                group.addTask {
+                    try await fetch(packages[index], sources: [manifest.repository, manifest.snapshot], into: cache, using: session, log: log)
+                    return index
+                }
+            }
+            for _ in 0..<parallel { start() }
+            while let index = try await group.next() {
+                finished += 1
+                await progress(finished, packages[index].Package)
+                start()
+            }
+        }
+        return packages.map { file($0, in: cache).path }
+    }
+
+    private static func file(_ package: DebianPackage, in cache: URL) -> URL { cache.appendingPathComponent(package.Package + ".deb") }
+
+    private static func fetch(_ package: DebianPackage, sources: [String], into cache: URL, using session: URLSession, log: Log) async throws {
+        let destination = file(package, in: cache), name = package.Package
+        if (try? DebianInstaller.verification(destination, package: package))?.valid == true {
+            log(2, "stage=cache package=\(name) valid=true"); return
+        }
+        var failure: Error = DebianInstallError.failure("Download failed for \(name).")
+        for source in sources {
+            let url = URL(string: source + package.Filename)!
+            for attempt in 0..<3 {
+                try Task.checkCancellation()
+                if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(1 << attempt) * 500_000_000) }
+                do {
+                    let (download, response) = try await session.download(from: url)
+                    defer { try? FileManager.default.removeItem(at: download) }
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                    log(status == 200 ? 2 : 1, "stage=http package=\(name) URL=\(url.absoluteString) attempt=\(attempt + 1) status=\(status)")
+                    guard status == 200 else {
+                        failure = DebianInstallError.failure("Download failed for \(name): HTTP \(status).")
+                        // Gone from this server for good: ask the next one now.
+                        if [403, 404, 410].contains(status) { break }
+                        continue
+                    }
+                    let checked = try DebianInstaller.verification(download, package: package)
+                    log(checked.valid ? 2 : 0, "stage=verification package=\(name) expected_size=\(package.Size) actual_size=\(checked.size) expected_sha256=\(package.SHA256) actual_sha256=\(checked.sha) result=\(checked.valid ? "PASS" : "FAIL")")
+                    guard checked.valid else {
+                        failure = DebianInstallError.failure("Integrity verification failed for \(name): expected \(package.Size) bytes, received \(checked.size).")
+                        break
+                    }
+                    try? FileManager.default.removeItem(at: destination)
+                    try FileManager.default.moveItem(at: download, to: destination)
+                    return
+                } catch let error as URLError {
+                    try Task.checkCancellation()
+                    log(1, "stage=download package=\(name) URL=\(url.absoluteString) attempt=\(attempt + 1) error=\(error.localizedDescription)")
+                    failure = error
+                }
+            }
+        }
+        log(0, "stage=download package=\(name) result=FAIL reason=\(failure.localizedDescription)")
+        throw failure
+    }
+}
 private final class InstallCancellation: @unchecked Sendable {
     private let lock = NSLock(); private var stopped = false
     func cancel() { lock.lock(); stopped = true; lock.unlock() }
     func check() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 }
 @MainActor final class DebianInstaller: ObservableObject {
-    @Published var message = "Debian 13.7 ARM64 · authenticated official packages"
+    @Published var message = "Debian 13 ARM64 · authenticated official packages"
     @Published var fraction = 0.0 { didSet { if let longTask { LongTaskCenter.shared.update(longTask, detail: message, fraction: fraction) } } }
     private var longTask: String?
     private func trackLongTask(_ title: String) {
@@ -76,35 +161,14 @@ private final class InstallCancellation: @unchecked Sendable {
                 let root = UUID().uuidString.lowercased()
                 let archive = temporary.appendingPathComponent("\(root).tar.gz")
                 defer { try? FileManager.default.removeItem(at: archive) }
-                var paths: [String] = []
-                for (index, package) in manifest.packages.enumerated() {
-                    try Task.checkCancellation(); if token.check() { throw CancellationError() }
-                    message = "Downloading/verifying \(package.Package) (\(index + 1)/\(manifest.packages.count))"
-                    fraction = Double(index) / Double(manifest.packages.count) * 0.55
-                    let destination = cache.appendingPathComponent(package.Package + ".deb")
-                    let cached = try? Self.verification(destination, package: package)
-                    let valid = cached?.valid == true
-                    DiagnosticCenter.installer(2, message: "stage=cache package=\(package.Package) index=\(index) source=\(manifest.repository) filename=\(package.Filename) expected_size=\(package.Size) expected_sha256=\(package.SHA256) valid=\(valid) actual_size=\(cached?.size ?? -1) actual_sha256=\(cached?.sha ?? "unavailable")")
-                    if !valid {
-                        let url = URL(string: manifest.repository + package.Filename)!
-                        DiagnosticCenter.installer(2, message: "stage=download package=\(package.Package) index=\(index) URL=\(url.absoluteString) filename=\(package.Filename) cancelled=\(token.check())")
-                        let download: URL; let response: URLResponse
-                        do { (download, response) = try await URLSession.shared.download(from: url) }
-                        catch { DiagnosticCenter.installer(0, message: "stage=download package=\(package.Package) index=\(index) cancelled=\(token.check()) error=\(error.localizedDescription)"); throw error }
-                        defer { try? FileManager.default.removeItem(at: download) }
-                        let http = (response as? HTTPURLResponse)?.statusCode ?? -1
-                        DiagnosticCenter.installer(2, message: "stage=http package=\(package.Package) index=\(index) status=\(http) received_file=\(download.path)")
-                        guard http == 200 else { throw DebianInstallError.failure("Download failed for \(package.Package): HTTP \(http).") }
-                        let checked = try Self.verification(download, package: package)
-                        DiagnosticCenter.installer(checked.valid ? 2 : 0, message: "stage=verification package=\(package.Package) index=\(index) expected_size=\(package.Size) actual_size=\(checked.size) expected_sha256=\(package.SHA256) actual_sha256=\(checked.sha) result=\(checked.valid ? "PASS" : "FAIL")")
-                        guard checked.valid else { throw DebianInstallError.failure("Integrity verification failed for \(package.Package): expected \(package.Size) bytes, received \(checked.size); SHA-256 \(checked.sha == package.SHA256 ? "matches" : "mismatch").") }
-                        do {
-                            try? FileManager.default.removeItem(at: destination)
-                            try FileManager.default.moveItem(at: download, to: destination)
-                        } catch { DiagnosticCenter.installer(0, message: "stage=cache_publish package=\(package.Package) destination=\(destination.path) error=\(error.localizedDescription)"); throw error }
-                    }
-                    paths.append(destination.path)
+                message = "Downloading Debian \(manifest.version)"
+                let count = manifest.packages.count
+                let paths = try await DebianDownload.fetch(manifest, into: cache, log: { DiagnosticCenter.installer($0, message: $1) }) { finished, package in
+                    guard self.running, !token.check() else { return }
+                    self.message = "Downloaded and verified \(package) (\(finished)/\(count))"
+                    self.fraction = Double(finished) / Double(count) * 0.55
                 }
+                if token.check() { throw CancellationError() }
                 message = "Assembling verified Debian packages"
                 let assemblySpace = try temporary.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
                 DiagnosticCenter.installer(2, message: "stage=assemble package_count=\(paths.count) output=\(archive.path) available_bytes=\(assemblySpace) cancelled=\(token.check())")
@@ -114,9 +178,11 @@ private final class InstallCancellation: @unchecked Sendable {
                 if token.check() { throw CancellationError() }
                 message = "Importing isolated Debian filesystem"
                 DiagnosticCenter.installer(2, message: "stage=fakefs_import root=\(root) output=\(archive.path) cancelled=\(token.check())")
-                let sha = try Self.sha256(archive)
+                let metadata = ["distributionID": "debian", "distribution": "Debian GNU/Linux", "version": manifest.version,
+                                "packageManager": "apt", "defaultShell": "/bin/bash"]
                 try await Task.detached(priority: .utility) {
-                    try LRRuntimeBridge.importVerifiedEnvironment(archive, root: root, sha256: sha, progress: { value, _ in Task { @MainActor in self.fraction = 0.75 + value * 0.25 } }, cancel: { token.check() })
+                    let sha = try Self.sha256(archive)
+                    try LRRuntimeBridge.importVerifiedEnvironment(archive, root: root, sha256: sha, metadata: metadata, progress: { value, _ in Task { @MainActor in self.fraction = 0.75 + value * 0.25 } }, cancel: { token.check() })
                 }.value
                 // Root remains isolated; the running Alpine environment is untouched.
                 var environment = LinuxEnvironment(name: "Debian GNU/Linux", rootfsName: root)
@@ -142,7 +208,7 @@ private final class InstallCancellation: @unchecked Sendable {
     nonisolated static func sha256(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
         var hash = SHA256()
-        while let data = try handle.read(upToCount: 65536), !data.isEmpty { hash.update(data: data) }
+        while let data = try handle.read(upToCount: 1 << 20), !data.isEmpty { hash.update(data: data) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     nonisolated static func verification(_ url: URL, package: DebianPackage) throws -> (valid: Bool, size: Int64, sha: String) {
@@ -158,7 +224,7 @@ struct DebianInstallerView: View {
     let completion: (LinuxEnvironment) -> Void
     var body: some View {
         List {
-            Text("Debian GNU/Linux 13.7 (trixie) · ARM64")
+            Text("Debian GNU/Linux 13 (trixie) · ARM64")
             Text("Downloads official Debian packages from a bundled manifest authenticated against Debian's signed release and SHA-256 package index. Requires at least 1 GB free space. Alpine remains installed.").font(.footnote)
             Text(installer.message)
             if installer.running { ProgressView(value: installer.fraction); Button("Cancel Installation") { installer.cancel() } }

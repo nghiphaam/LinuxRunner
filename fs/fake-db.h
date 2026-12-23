@@ -49,6 +49,7 @@ struct fakefs_db {
     // frame and salts move with every commit by any connection.
     const volatile uint32_t *shm_header;
     uint32_t shm_token[4];
+    uint32_t wal_tried;   // log length at the last write-back
 };
 
 int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd);
@@ -60,6 +61,7 @@ void db_commit(struct fakefs_db *fs);
 void db_rollback(struct fakefs_db *fs);
 // Commit pending grouped writes of every fakefs mount (fsync, syncfs, exit).
 void fakefs_db_flush_all(void);
+int fakefs_db_snapshot(struct fakefs_db *fs, const char *path, int (*copy_files)(void *), void *arg);   // fake-snapshot.c
 
 bool db_exec(struct fakefs_db *fs, sqlite3_stmt *stmt);
 void db_reset(struct fakefs_db *fs, sqlite3_stmt *stmt);

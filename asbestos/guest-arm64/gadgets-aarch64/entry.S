@@ -173,6 +173,27 @@ fiber_ret_chain_execute:
     br x8
 #endif
 
+#ifdef ISH_JIT
+// First gadget of a block the JIT has not translated: count the entry, then
+// run the gadget it stands in for. The last count translates the block, and
+// the block starts over with whatever its first word is then.
+.gadget jit_countdown
+    sub x9, _pc, #(FIBER_BLOCK_code + 8)
+    ldr w10, [x9, #FIBER_BLOCK_jit_countdown]
+    sub w10, w10, #1
+    str w10, [x9, #FIBER_BLOCK_jit_countdown]
+    tbnz w10, #31, 1f
+    ldr x8, [x9, #FIBER_BLOCK_jit_first]
+    br x8
+1:  save_c
+    mov x0, x9
+    mov x1, _tlb
+    bl NAME(jit_tier_up)
+    restore_c
+    sub _pc, _pc, #8
+    gret
+#endif
+
 chain_null_gadget:
     // Null gadget pointer detected in chained block — the block was likely
     // freed/jetsammed and its memory zeroed. Return to main loop safely.

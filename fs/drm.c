@@ -187,6 +187,9 @@ struct drm_file {
     // CONTEXT_INIT: the context's capability set (0: implicit virgl context)
     // and its rings (Venus); a file's context is initialised at most once.
     uint32_t capset, num_rings;
+    // Resources already attached to this context (ids are never used again).
+    // An attached one that lost its place here is attached again, harmlessly.
+    uint32_t attached[1024];
     struct buffer **handles;   // handle n is handles[n - 1]; grows up to MAX_HANDLES
     uint32_t handle_capacity, handle_hint;   // hint: no free slot below it
     union display_event events[EVENT_QUEUE];
@@ -1175,8 +1178,15 @@ static uint32_t virgl_resource(struct drm_file *f, uint32_t handle) {
     lock(&f->lock);
     struct buffer *b = lookup(f, handle);
     uint32_t res = b ? b->res_id : 0;
+    // Every submission names all its buffers, often dozens, and each attach is
+    // a round trip to the GPU thread.
+    bool known = res && f->attached[res % 1024] == res;
     unlock(&f->lock);
-    if (res) { virgl_context(f); virgl->context_attach(f->ctx_id, res); }
+    if (res && !known) {
+        virgl_context(f);
+        virgl->context_attach(f->ctx_id, res);
+        lock(&f->lock); f->attached[res % 1024] = res; unlock(&f->lock);
+    }
     return res;
 }
 
@@ -1211,6 +1221,7 @@ static int virgl_resource_create(struct drm_file *f, struct virtgpu_resource_cre
     if (error) { buffer_put(b); return error; }
     virgl_context(f);
     virgl->context_attach(f->ctx_id, b->res_id);
+    lock(&f->lock); f->attached[b->res_id % 1024] = b->res_id; unlock(&f->lock);
     c->res_handle = b->res_id;
     return 0;
 }

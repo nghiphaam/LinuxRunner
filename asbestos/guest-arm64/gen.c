@@ -468,6 +468,10 @@ extern void gadget_fp_fminnm_vec(void);
 extern void gadget_fp_faddp_vec(void);
 extern void gadget_fp_fmaxp_vec(void);
 extern void gadget_fp_fminp_vec(void);
+extern void gadget_fp_fmaxnmp_vec(void);
+extern void gadget_fp_fminnmp_vec(void);
+extern void gadget_urecpe_vec(void);
+extern void gadget_ursqrte_vec(void);
 extern void gadget_fp_frecps_vec(void);
 extern void gadget_fp_frsqrts_vec(void);
 extern void gadget_fp_fcmeq_vec(void);
@@ -1211,6 +1215,7 @@ void gen_start(addr_t addr, struct gen_state *state) {
     state->block_patch_ip = 0;
     state->fault_pcs = NULL;
     state->fault_pc_count = state->fault_pc_capacity = 0;
+    state->reads = NULL;
     state->internal_continue_count = 0;
     state->internal_continue_used = 0;
     state->internal_continue_segment_start = 0;
@@ -1225,6 +1230,7 @@ void gen_start(addr_t addr, struct gen_state *state) {
     state->oom = block == NULL;
     if (block != NULL) {
         block->addr = addr;
+        block->one_piece = false;
 #ifdef ISH_JIT
         jit_block_init(block);
 #endif
@@ -1309,6 +1315,20 @@ static void gen_trace_highbits(struct gen_state *state) {
 
 static int gen_step_insn(struct gen_state *state, struct tlb *tlb);
 
+static void gen_note_read(struct gen_reads *r, addr_t addr, bool ok, uint32_t word) {
+    if (!ok) { r->overflow = true; return; }
+    for (unsigned i = r->runs; i-- > 0;)
+        if (addr - r->run[i].addr < r->run[i].count * 4) return;   // peeked at before
+    if (r->words == sizeof(r->word) / sizeof(r->word[0])) { r->overflow = true; return; }
+    if (!r->runs || r->run[r->runs - 1].addr + r->run[r->runs - 1].count * 4 != addr) {
+        if (r->runs == sizeof(r->run) / sizeof(r->run[0])) { r->overflow = true; return; }
+        r->run[r->runs].addr = addr;
+        r->run[r->runs++].count = 0;
+    }
+    r->run[r->runs - 1].count++;
+    r->word[r->words++] = word;
+}
+
 int gen_step(struct gen_state *state, struct tlb *tlb) {
     unsigned first_fault_pc = state->fault_pc_count;
     int result = gen_step_insn(state, tlb);
@@ -1323,8 +1343,10 @@ static int gen_step_insn(struct gen_state *state, struct tlb *tlb) {
     state->orig_ip_extra = 0;
     state->tlb = tlb;
 
-    uint32_t insn;
-    if (!arm64_read_insn(&state->ip, tlb, &insn)) {
+    uint32_t insn = 0;
+    bool readable = arm64_read_insn(&state->ip, tlb, &insn);
+    if (state->reads) gen_note_read(state->reads, state->orig_ip, readable, insn);
+    if (!readable) {
         gen(state, (unsigned long) gadget_set_pc);
         gen(state, state->orig_ip);
         gen(state, (unsigned long) gadget_instruction_fault);
@@ -1465,7 +1487,9 @@ static bool simd_modimm_pattern(uint32_t cmode, uint8_t imm8, uint64_t *pattern)
  * Returns true if successful, false if read fails.
  */
 static bool gen_peek_next_insn(struct gen_state *state, uint32_t *next_insn) {
-    return tlb_read_exec(state->tlb, state->ip, next_insn, sizeof(*next_insn));
+    bool ok = tlb_read_exec(state->tlb, state->ip, next_insn, sizeof(*next_insn));
+    if (state->reads) gen_note_read(state->reads, state->ip, ok, *next_insn);
+    return ok;
 }
 
 /*
@@ -2922,14 +2946,7 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
 
         switch (opc) {
             case 0:  // BR
-#ifndef ISH_JIT
-                if (arm64_indirect_branch_cache_enabled) {
-                    gen(state, (unsigned long) gadget_branch_reg_cached);
-                    gen(state, rn);
-                    break;
-                }
-#endif
-                gen(state, (unsigned long) gadget_branch_reg);
+                gen(state, (unsigned long) (arm64_indirect_branch_cache_enabled ? gadget_branch_reg_cached : gadget_branch_reg));
                 gen(state, rn);
                 break;
             case 1:  // BLR
@@ -2940,10 +2957,8 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
                     gen(state, state->ip);  // return address
                     break;
                 }
-                gen(state, (unsigned long) gadget_branch_link_reg_cached);
-#else
-                gen(state, (unsigned long) gadget_branch_link_reg);
 #endif
+                gen(state, (unsigned long) (arm64_indirect_branch_cache_enabled ? gadget_branch_link_reg_cached : gadget_branch_link_reg));
                 // Same leading words as BL, so the ret_cache entry has the
                 // format RET expects: [self][return addr][return cont][rn].
                 gen(state, 0); // block self, patched by gen_end
@@ -2954,12 +2969,8 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
                 state->jump_ip[0] = state->size - 2;
                 break;
             case 2:  // RET
-#ifndef ISH_JIT
                 // A return the ret_cache misses tries the block cache, as BR.
-                if (arm64_indirect_branch_cache_enabled) gen(state, (unsigned long) gadget_ret_cached);
-                else
-#endif
-                gen(state, (unsigned long) gadget_ret);
+                gen(state, (unsigned long) (arm64_indirect_branch_cache_enabled ? gadget_ret_cached : gadget_ret));
                 gen(state, rn);  // usually X30
                 break;
             default:
@@ -6118,7 +6129,7 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
         // size[0] (bit[22]) = sz selects single(0)/double(1) precision
         // Encoding table (ARM ARM C7.2):
         //   opc  | U=0,a=0  | U=0,a=1  | U=1,a=0  | U=1,a=1
-        //   0x18 | FMAXNM   | FMINNM   | -        | -
+        //   0x18 | FMAXNM   | FMINNM   | FMAXNMP  | FMINNMP
         //   0x19 | FMLA     | FMLS     | -        | -
         //   0x1a | FADD     | FSUB     | FADDP    | FABD
         //   0x1b | FMULX    | -        | FMUL     | -
@@ -6131,8 +6142,9 @@ static int gen_simd_fp(struct gen_state *state, uint32_t insn) {
             uint32_t a = (size >> 1) & 1; // bit[23]
             void *fp_gadget = NULL;
 
-            if (opcode == 0x18 && !U) {
-                fp_gadget = a ? gadget_fp_fminnm_vec : gadget_fp_fmaxnm_vec;
+            if (opcode == 0x18) {
+                if (!U) fp_gadget = a ? gadget_fp_fminnm_vec : gadget_fp_fmaxnm_vec;
+                else    fp_gadget = a ? gadget_fp_fminnmp_vec : gadget_fp_fmaxnmp_vec;
             } else if (opcode == 0x19 && !U) {
                 fp_gadget = a ? gadget_fp_fmls_vec : gadget_fp_fmla_vec;
             } else if (opcode == 0x1a) {
@@ -6528,6 +6540,9 @@ skip_three_different:
         else if (base == 0x2ea1f800) gadget = gadget_fsqrt_vec_vec;
         else if (base == 0x0ea1d800) gadget = gadget_frecpe_vec_vec;
         else if (base == 0x2ea1d800) gadget = gadget_frsqrte_vec_vec;
+        // Integer estimates exist for 32-bit elements only
+        else if (base == 0x0ea1c800 && sz == 0) gadget = gadget_urecpe_vec;
+        else if (base == 0x2ea1c800 && sz == 0) gadget = gadget_ursqrte_vec;
         // FP compare-with-zero (size[1]=1)
         else if (base == 0x0ea0d800) gadget = gadget_fcmeq_zero_vec;
         else if (base == 0x2ea0c800) gadget = gadget_fcmge_zero_vec;

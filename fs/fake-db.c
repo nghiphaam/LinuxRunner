@@ -312,18 +312,69 @@ static void batch_commit_locked(struct fakefs_db *fs) {
     db_exec_reset(fs, fs->stmt.commit);
     fs->batch_open = false; fs->batch_ops = 0;
 }
+// ---- the write-ahead log --------------------------------------------------
+// Each page lookup first searches the log, and the log keeps every version of
+// a page: after a package install (it may grow to 64 MB, see fake_db_init) a
+// path lookup spent most of its time there. The log is written back into the
+// database when nothing was written for a while, and when a filesystem is
+// opened (iOS ends the app without closing it, so the log outlives it).
+// Passive: never waits for, or in the way of, another connection.
+#define FAKEFS_WAL_PAGES 1000               // 4 MB
+#define FAKEFS_WAL_IDLE_NS 2000000000ull
+static void wal_write_back(struct fakefs_db *fs) {
+    int pages = 0, done = 0;
+    int rc = sqlite3_wal_checkpoint_v2(fs->db, NULL, SQLITE_CHECKPOINT_PASSIVE, &pages, &done);
+    if (rc != SQLITE_OK && rc != SQLITE_BUSY && rc != SQLITE_LOCKED)
+        printk("fakefs db: writing the log back failed (continuing): %s\n", sqlite3_errmsg(fs->db));
+}
+// From the WAL-index (see cache_check_shm): mxFrame, and nBackfill at byte 96.
+static uint32_t wal_unwritten(struct fakefs_db *fs) {
+    if (!fs->shm_header) return 0;
+    uint32_t frames = fs->shm_header[4];
+    return frames >= FAKEFS_WAL_PAGES && fs->shm_header[24] < frames && frames != fs->wal_tried ? frames : 0;
+}
+
+// The flusher sleeps until a batch is opened, not on a timer: an idle system
+// must not wake the processor.
+static pthread_mutex_t flusher_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t flusher_cond = PTHREAD_COND_INITIALIZER;
+static bool flusher_work;
+static void flusher_wake(void) {
+    pthread_mutex_lock(&flusher_lock);
+    flusher_work = true;
+    pthread_cond_signal(&flusher_cond);
+    pthread_mutex_unlock(&flusher_lock);
+}
 static void *batch_flusher(void *unused) {
     (void) unused;
+    bool open = false, log = false;
     for (;;) {
-        struct timespec nap = {0, (long) (FAKEFS_BATCH_NS / 2)};
-        nanosleep(&nap, NULL);
+        if (open || log) {
+            struct timespec nap = {0, open ? (long) (FAKEFS_BATCH_NS / 2) : 250000000};
+            nanosleep(&nap, NULL);
+        } else {
+            pthread_mutex_lock(&flusher_lock);
+            while (!flusher_work) pthread_cond_wait(&flusher_cond, &flusher_lock);
+            flusher_work = false;
+            pthread_mutex_unlock(&flusher_lock);
+        }
+        open = log = false;
         pthread_mutex_lock(&batched_lock);
         for (int i = 0; i < FAKEFS_MAX_BATCHED; i++) {
             struct fakefs_db *fs = batched[i];
-            if (!fs || !fs->batch_open) continue;   // racy peek; rechecked under the lock
+            if (!fs) continue;
             sqlite3_mutex_enter(fs->lock);
-            if (fs->batch_open && !fs->op_write && mono_ns() - fs->batch_start_ns >= FAKEFS_BATCH_NS)
+            uint64_t age = mono_ns() - fs->batch_start_ns;
+            if (fs->batch_open && !fs->op_write && age >= FAKEFS_BATCH_NS)
                 batch_commit_locked(fs);
+            uint32_t frames;
+            if (fs->batch_open) open = true;
+            else if ((frames = wal_unwritten(fs))) {
+                if (age >= FAKEFS_WAL_IDLE_NS) {
+                    fs->wal_tried = frames;   // if a reader kept some back: again after the next write
+                    wal_write_back(fs);
+                } else log = true;
+            }
             sqlite3_mutex_leave(fs->lock);
         }
         pthread_mutex_unlock(&batched_lock);
@@ -340,6 +391,33 @@ void fakefs_db_flush_all(void) {
         sqlite3_mutex_leave(fs->lock);
     }
     pthread_mutex_unlock(&batched_lock);
+}
+// Runs copy_files and then copies the database to a new file, with every path
+// operation waiting: files and database are of the same moment.
+int fakefs_db_snapshot(struct fakefs_db *fs, const char *path, int (*copy_files)(void *), void *arg) {
+    sqlite3_mutex_enter(fs->lock);
+    batch_commit_locked(fs);
+    int err = copy_files(arg);
+    sqlite3 *to = NULL;
+    if (!err) {
+        int rc = sqlite3_open_v2(path, &to, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
+        sqlite3_backup *backup = rc == SQLITE_OK ? sqlite3_backup_init(to, "main", fs->db, "main") : NULL;
+        if (backup) {
+            do {
+                rc = sqlite3_backup_step(backup, -1);
+                if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) usleep(DB_RETRY_DELAY_US);
+            } while (rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
+            int end = sqlite3_backup_finish(backup);
+            if (rc == SQLITE_DONE) rc = end;
+        } else if (rc == SQLITE_OK) rc = sqlite3_errcode(to);
+        if (rc != SQLITE_OK) {
+            printk("fakefs snapshot: %s\n", sqlite3_errmsg(to));
+            err = (rc & 0xff) == SQLITE_FULL ? -ENOSPC : -EIO;
+        }
+    }
+    sqlite3_mutex_leave(fs->lock);
+    if (sqlite3_close(to) != SQLITE_OK && !err) err = -EIO;
+    return err;
 }
 static void batch_flush_at_exit(void) { fakefs_db_flush_all(); }
 static void batch_register(struct fakefs_db *fs) {
@@ -378,6 +456,7 @@ void db_begin_write(struct fakefs_db *fs) {
         if (!fs->batch_open) {
             db_exec_reset(fs, fs->stmt.begin_immediate);
             fs->batch_open = true; fs->batch_ops = 0; fs->batch_start_ns = mono_ns();
+            flusher_wake();
         }
         db_exec_reset(fs, fs->sp_begin);
         fs->op_write = true;
@@ -567,6 +646,7 @@ int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd) {
     fs->db_fd = fs->wal_fd = -1;   // opened only if the WAL index is unavailable
     memset(&fs->file_token, 0, sizeof(fs->file_token));
     fs->shm_header = NULL;
+    fs->wal_tried = 0;
     memset(fs->shm_token, 0, sizeof(fs->shm_token));
     int err = sqlite3_open_v2(db_path, &fs->db, SQLITE_OPEN_READWRITE, NULL);
     if (err != SQLITE_OK) {
@@ -616,6 +696,11 @@ int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd) {
         if (db_exec_oneshot(fs, tuning[ti]) != SQLITE_OK)
             printk("fakefs db init: tuning pragma failed (continuing): %s\n", tuning[ti]);
     }
+    char wal[4096];
+    struct stat wal_stat;
+    snprintf(wal, sizeof wal, "%s-wal", db_path);
+    if (stat(wal, &wal_stat) == 0 && wal_stat.st_size >= FAKEFS_WAL_PAGES * 4096)
+        wal_write_back(fs);
 
 #if DEBUG_sql
     sqlite3_trace_v2(mount->db, SQLITE_TRACE_STMT, trace_callback, NULL);
@@ -702,6 +787,7 @@ init_fail:
 }
 
 int fake_db_deinit(struct fakefs_db *fs) {
+    batch_unregister(fs);   // first: the flusher uses what is freed here
     free(fs->path_cache); fs->path_cache = NULL;
     free(fs->inode_cache); fs->inode_cache = NULL;
     if (fs->db_fd >= 0) close(fs->db_fd);
@@ -709,7 +795,6 @@ int fake_db_deinit(struct fakefs_db *fs) {
     fs->db_fd = fs->wal_fd = -1;
     free(fs->db_path); fs->db_path = NULL;
     if (fs->shm_header) { munmap((void *) fs->shm_header, 136); fs->shm_header = NULL; }
-    batch_unregister(fs);
     if (fs->db) {
         sqlite3_finalize(fs->sp_begin); sqlite3_finalize(fs->sp_release); sqlite3_finalize(fs->sp_rollback);
         sqlite3_finalize(fs->stmt.begin_deferred);

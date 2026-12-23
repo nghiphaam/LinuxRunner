@@ -87,6 +87,10 @@ void cpu() {
     OFFSET(FIBER_BLOCK, fiber_block, addr);
     OFFSET(FIBER_BLOCK, fiber_block, end_addr);
     OFFSET(FIBER_BLOCK, fiber_block, code);
+#ifdef ISH_JIT
+    OFFSET(FIBER_BLOCK, fiber_block, jit_first);
+    OFFSET(FIBER_BLOCK, fiber_block, jit_countdown);
+#endif
 
     OFFSET(TLB, tlb, entries);
     OFFSET(TLB, tlb, mmu);

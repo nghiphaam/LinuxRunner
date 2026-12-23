@@ -74,7 +74,11 @@ static NSString *LRTerminalBootstrapBackground(NSString *hex) {
 @implementation Terminal
 @synthesize webView = _webView;
 
-static const int BUF_SIZE = 1<<14;
+// Output a guest writer can leave here before it has to wait for the main thread.
+// With 16 KiB a busy main thread (one pass per screen frame) limited commands
+// that print a lot to about 1 MB/s.
+static const int BUF_SIZE = 1<<17;
+static const int BUF_CAPACITY = 1<<14;
 
 static NSMapTable<NSNumber *, Terminal *> *terminals;
 static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
@@ -87,7 +91,7 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
             return terminal;
 
         if (self = [super init]) {
-            self.pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+            self.pendingData = [[NSMutableData alloc] initWithCapacity:BUF_CAPACITY];
             self.refreshTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(refresh)];
 #if !ISH_LINUX
             lock_init(&_dataLock);
@@ -277,7 +281,7 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         while (_pendingData.length > BUF_SIZE)
             wait_for_ignore_signals(&_dataConsumed, &_dataLock, NULL);
     }
-    [_pendingData appendData:[NSData dataWithBytes:buf length:len]];
+    [_pendingData appendBytes:buf length:len];
     [self.refreshTask schedule];
     unlock(&_dataLock);
 #else
@@ -286,7 +290,7 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         if (len > room)
             len = room;
         if (len > 0) {
-            [_pendingData appendData:[NSData dataWithBytes:buf length:len]];
+            [_pendingData appendBytes:buf length:len];
             [_refreshTask schedule];
         }
     }
@@ -344,7 +348,7 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         unlock(&_dataLock);
         return;
     }
-    _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+    _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_CAPACITY];
     _outputInProgress = YES;
     notify(&self->_dataConsumed);
     unlock(&_dataLock);
@@ -356,7 +360,7 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         data = _pendingData;
         if (data.length == 0)
             return;
-        _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_SIZE];
+        _pendingData = [[NSMutableData alloc] initWithCapacity:BUF_CAPACITY];
         _outputInProgress = YES;
         tty_t tty = self->_tty;
         if (tty != NULL)
@@ -371,10 +375,12 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
 #endif
 
     NSString *dataString = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSISOLatin1StringEncoding];
-    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[dataString ?: @""] options:0 error:nil];
-    NSString *jsonArgs = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
-    NSString *jsToEvaluate = [NSString stringWithFormat:@"exports.write.apply(null, %@)", jsonArgs ?: @"[\"\"]"];
-    [self.webView evaluateJavaScript:jsToEvaluate completionHandler:^(id result, NSError *error) {
+    // Passed as an argument: writing the text into JavaScript source had it
+    // escaped, copied and compiled as a new program for every piece of output.
+    // The page answers late when it has too much left to draw, which holds the
+    // writer back instead of letting the backlog grow (exports.write).
+    [self.webView callAsyncJavaScript:@"return exports.write(data)" arguments:@{@"data": dataString ?: @""} inFrame:nil
+                       inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         BOOL needsRefresh = NO;
 #if !ISH_LINUX
         lock(&self->_dataLock);

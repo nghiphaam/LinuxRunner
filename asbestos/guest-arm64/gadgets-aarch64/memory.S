@@ -22,8 +22,7 @@
 // The width varies: imm9 for pre/post-indexed, larger for LDP/STP
 // Using 16-bit signed extraction to handle all cases (max ±32K)
 .gadget calc_addr_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     // Extract offset from bits 8+ (arithmetic shift right preserves sign for negative offsets,
@@ -31,10 +30,9 @@
     asr x10, x8, #8
 
     // Load base register (or SP if rn == 31)
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:
@@ -59,8 +57,7 @@
 // Calculate address from base register + register offset
 // Code stream: [gadget addr][rn | rm<<8 | extend<<16 | shift<<24]
 .gadget calc_addr_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // rm
@@ -68,17 +65,16 @@
     ubfx x12, x8, #24, #3   // shift amount
 
     // Load base register (or SP if rn == 31)
-    add x13, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x13, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:
     // Load index register
     cmp x10, #31
     b.eq 3f
-    ldr x15, [x13, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:
@@ -281,14 +277,12 @@
 
 // LDR Xd, [Xn, #imm] - fused 64-bit load with unsigned offset
 .gadget load64_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5       // rn
     lsr x10, x22, #16           // offset (unsigned)
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -297,24 +291,21 @@
     read_prep 64, load64_imm_1
     ldr _tmp, [_addr]
     and x8, x22, #0x1f          // rd
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
 3:  mov _addr, x24
     gret
     read_bullshit 64, load64_imm_1
 
 // LDR Wd, [Xn, #imm] - fused 32-bit load with unsigned offset
 .gadget load32_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -323,24 +314,21 @@
     read_prep 32, load32_imm_1
     ldr w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str x0, [x11, x8, lsl #3]   // zero-extended 32→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 32→64
 3:  mov _addr, x24
     gret
     read_bullshit 32, load32_imm_1
 
 // LDRH Wd, [Xn, #imm] - fused 16-bit load with unsigned offset
 .gadget load16_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -349,24 +337,21 @@
     read_prep 16, load16_imm_1
     ldrh w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str x0, [x11, x8, lsl #3]   // zero-extended 16→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 16→64
 3:  mov _addr, x24
     gret
     read_bullshit 16, load16_imm_1
 
 // LDRB Wd, [Xn, #imm] - fused 8-bit load with unsigned offset
 .gadget load8_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -375,24 +360,21 @@
     read_prep 8, load8_imm_1
     ldrb w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str x0, [x11, x8, lsl #3]   // zero-extended 8→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 8→64
 3:  mov _addr, x24
     gret
     read_bullshit 8, load8_imm_1
 
 // LDRSW Xd, [Xn, #imm] - fused 32-bit sign-extending load with unsigned offset
 .gadget load32_sx_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -401,30 +383,27 @@
     read_prep 32, load32_sx_imm_1
     ldrsw _tmp, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
 3:  mov _addr, x24
     gret
     read_bullshit 32, load32_sx_imm_1
 
 // STR Xt, [Xn, #imm] - fused 64-bit store with unsigned offset
 .gadget store64_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (source register)
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0                 // XZR
 2:  ubfx x9, x22, #8, #5       // rn
     lsr x10, x22, #16           // offset
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -439,20 +418,18 @@
 
 // STR Wt, [Xn, #imm] - fused 32-bit store with unsigned offset
 .gadget store32_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
     lsr x10, x22, #16
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -467,20 +444,18 @@
 
 // STRH Wt, [Xn, #imm] - fused 16-bit store with unsigned offset
 .gadget store16_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
     lsr x10, x22, #16
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -495,20 +470,18 @@
 
 // STRB Wt, [Xn, #imm] - fused 8-bit store with unsigned offset
 .gadget store8_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
     lsr x10, x22, #16
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -537,51 +510,41 @@
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset (unsigned)
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr               // save for crosspage slow path
     read_prep 64, load64_imm_fast_1
     ldr _tmp, [_addr]
     and x8, x22, #0x1f          // rd (guaranteed != 31)
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
     gret
     read_bullshit 64, load64_imm_fast_1
 
 // LDR Wd, [Xn, #imm] - fast path (rn!=31, rd!=31)
 .gadget load32_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3] // gen.c guarantees an ordinary base register
+    ldr x12, [_cpu, x9, lsl #3] // gen.c guarantees an ordinary base register
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 32, load32_imm_fast_1
     ldr w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 32, load32_imm_fast_1
 
 // STR Xt, [Xn, #imm] - fast path (rn!=31, rt!=31)
 .gadget store64_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]  // load value (no XZR check)
+    ldr x23, [_cpu, x8, lsl #3]  // load value (no XZR check)
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 64, store64_imm_fast_1
     str x23, [_addr]
     write_done 64, store64_imm_fast_1
@@ -590,17 +553,14 @@
 
 // STR Wt, [Xn, #imm] - fast path (rn!=31, rt!=31)
 .gadget store32_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 32, store32_imm_fast_1
     str w23, [_addr]
     write_done 32, store32_imm_fast_1
@@ -609,55 +569,44 @@
 
 // LDRH Wd, [Xn, #imm] - fast path (rn!=31, rd!=31)
 .gadget load16_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset (unsigned)
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 16, load16_imm_fast_1
     ldrh w0, [_addr]
     and x8, x22, #0x1f          // rd (guaranteed != 31)
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 16, load16_imm_fast_1
 
 // LDRB Wd, [Xn, #imm] - fast path (rn!=31, rd!=31)
 .gadget load8_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3] // gen.c guarantees an ordinary base register
+    ldr x12, [_cpu, x9, lsl #3] // gen.c guarantees an ordinary base register
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 8, load8_imm_fast_1
     ldrb w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 8, load8_imm_fast_1
 
 // STRH Wt, [Xn, #imm] - fast path (rn!=31, rt!=31)
 .gadget store16_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]  // load value (no XZR check)
+    ldr x23, [_cpu, x8, lsl #3]  // load value (no XZR check)
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 16, store16_imm_fast_1
     strh w23, [_addr]
     write_done 16, store16_imm_fast_1
@@ -666,17 +615,14 @@
 
 // STRB Wt, [Xn, #imm] - fast path (rn!=31, rt!=31)
 .gadget store8_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 8, store8_imm_fast_1
     strb w23, [_addr]
     write_done 8, store8_imm_fast_1
@@ -693,16 +639,13 @@
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3] // gen.c guarantees an ordinary base register
+    ldr x12, [_cpu, x9, lsl #3] // gen.c guarantees an ordinary base register
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 8, load8_imm_fast_pc_1
     ldrb w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 8, load8_imm_fast_pc_1
 
@@ -712,16 +655,13 @@
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset (unsigned)
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 16, load16_imm_fast_pc_1
     ldrh w0, [_addr]
     and x8, x22, #0x1f          // rd (guaranteed != 31)
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 16, load16_imm_fast_pc_1
 
@@ -731,16 +671,13 @@
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3] // gen.c guarantees an ordinary base register
+    ldr x12, [_cpu, x9, lsl #3] // gen.c guarantees an ordinary base register
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 32, load32_imm_fast_pc_1
     ldr w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
     gret
     read_bullshit 32, load32_imm_fast_pc_1
 
@@ -749,14 +686,12 @@
     ldp x22, x8, [_pc], #16
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 8, store8_imm_fast_pc_1
     strb w23, [_addr]
     write_done 8, store8_imm_fast_pc_1
@@ -768,14 +703,12 @@
     ldp x22, x8, [_pc], #16
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]  // load value (no XZR check)
+    ldr x23, [_cpu, x8, lsl #3]  // load value (no XZR check)
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 16, store16_imm_fast_pc_1
     strh w23, [_addr]
     write_done 16, store16_imm_fast_pc_1
@@ -787,14 +720,12 @@
     ldp x22, x8, [_pc], #16
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     ubfx x9, x22, #8, #5
     lsr x10, x22, #16
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 32, store32_imm_fast_pc_1
     str w23, [_addr]
     write_done 32, store32_imm_fast_pc_1
@@ -806,14 +737,12 @@
     ldp x22, x8, [_pc], #16
     str x8, [_cpu, #LOCAL_jit_saved_pc]
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]  // load value (no XZR check)
+    ldr x23, [_cpu, x8, lsl #3]  // load value (no XZR check)
     ubfx x9, x22, #8, #5       // rn (guaranteed != 31)
     lsr x10, x22, #16           // offset
-    ldr x12, [x11, x9, lsl #3]  // load base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]  // load base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 64, store64_imm_fast_pc_1
     str x23, [_addr]
     write_done 64, store64_imm_fast_pc_1
@@ -831,50 +760,41 @@
 
 // LDR Xd, [SP, #imm] - SP-relative 64-bit load (rd!=31)
 .gadget load64_sp_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     lsr x10, x22, #16           // offset (unsigned)
     ldr x12, [_cpu, #CPU_sp]    // direct SP load
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 64, load64_sp_imm_1
     ldr _tmp, [_addr]
     and x8, x22, #0x1f          // rd (guaranteed != 31)
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
     gret
     read_bullshit 64, load64_sp_imm_1
 
 // LDR Wd, [SP, #imm] - SP-relative 32-bit load (rd!=31)
 .gadget load32_sp_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     lsr x10, x22, #16
     ldr x12, [_cpu, #CPU_sp]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 32, load32_sp_imm_1
     ldr w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0      // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]   // zero-extended 32→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 32→64
     gret
     read_bullshit 32, load32_sp_imm_1
 
 // STR Xt, [SP, #imm] - SP-relative 64-bit store (rt!=31)
 .gadget store64_sp_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (guaranteed != 31)
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]  // load value (no XZR check)
+    ldr x23, [_cpu, x8, lsl #3]  // load value (no XZR check)
     lsr x10, x22, #16           // offset
     ldr x12, [_cpu, #CPU_sp]    // direct SP load
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 64, store64_sp_imm_1
     str x23, [_addr]
     write_done 64, store64_sp_imm_1
@@ -883,16 +803,13 @@
 
 // STR Wt, [SP, #imm] - SP-relative 32-bit store (rt!=31)
 .gadget store32_sp_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     lsr x10, x22, #16
     ldr x12, [_cpu, #CPU_sp]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 32, store32_sp_imm_1
     str w23, [_addr]
     write_done 32, store32_sp_imm_1
@@ -921,22 +838,20 @@
 
 // LDRSW Xd, [Xn, Xm{, LSL #shift}] - fused sign-extending 32-bit load, register offset
 .gadget load32_sx_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5        // rn
     ubfx x10, x22, #16, #5      // rm
     ubfx x12, x22, #24, #3      // shift
-    add x11, _cpu, #CPU_x0
     // Load base register (or SP if rn == 31)
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:  // Load index as 32-bit (auto zero-extends)
     cmp x10, #31
     b.eq 3f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:  lsl x15, x15, x12           // apply shift
@@ -946,30 +861,27 @@
     read_prep 32, load32_sx_reg_1
     ldrsw _tmp, [_addr]
     and x8, x22, #0x1f          // rd
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 5f
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
 5:  mov _addr, x24
     gret
     read_bullshit 32, load32_sx_reg_1
 
 // LDR Xd, [Xn, Xm{, LSL #shift}] - fused 64-bit load, register offset
 .gadget load64_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #5
     ubfx x12, x22, #24, #3
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:  cmp x10, #31
     b.eq 3f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:  lsl x15, x15, x12
@@ -979,30 +891,27 @@
     read_prep 64, load64_reg_1
     ldr _tmp, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 5f
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
 5:  mov _addr, x24
     gret
     read_bullshit 64, load64_reg_1
 
 // LDR Wd, [Xn, Xm{, LSL #shift}] - fused 32-bit load, register offset
 .gadget load32_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #5
     ubfx x12, x22, #24, #3
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:  cmp x10, #31
     b.eq 3f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:  lsl x15, x15, x12
@@ -1012,30 +921,27 @@
     read_prep 32, load32_reg_1
     ldr w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 5f
-    str x0, [x11, x8, lsl #3]   // zero-extended 32→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 32→64
 5:  mov _addr, x24
     gret
     read_bullshit 32, load32_reg_1
 
 // LDRH Wd, [Xn, Xm{, LSL #shift}] - fused 16-bit load, register offset
 .gadget load16_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #5
     ubfx x12, x22, #24, #3
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:  cmp x10, #31
     b.eq 3f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:  lsl x15, x15, x12
@@ -1045,30 +951,27 @@
     read_prep 16, load16_reg_1
     ldrh w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 5f
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
 5:  mov _addr, x24
     gret
     read_bullshit 16, load16_reg_1
 
 // LDRB Wd, [Xn, Xm{, LSL #shift}] - fused 8-bit load, register offset
 .gadget load8_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #5
     ubfx x12, x22, #24, #3
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x14, [_cpu, #CPU_sp]
 2:  cmp x10, #31
     b.eq 3f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x15, #0
 4:  lsl x15, x15, x12
@@ -1078,23 +981,20 @@
     read_prep 8, load8_reg_1
     ldrb w0, [_addr]
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 5f
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
 5:  mov _addr, x24
     gret
     read_bullshit 8, load8_reg_1
 
 // STR Xt, [Xn, Xm{, LSL #shift}] - fused 64-bit store, register offset
 .gadget store64_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt (source register)
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5       // rn
@@ -1102,12 +1002,12 @@
     ubfx x12, x22, #24, #3      // shift
     cmp x9, #31
     b.eq 3f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x14, [_cpu, #CPU_sp]
 4:  cmp x10, #31
     b.eq 5f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 6f
 5:  mov x15, #0
 6:  lsl x15, x15, x12
@@ -1123,13 +1023,11 @@
 
 // STR Wt, [Xn, Xm{, LSL #shift}] - fused 32-bit store, register offset
 .gadget store32_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
@@ -1137,12 +1035,12 @@
     ubfx x12, x22, #24, #3
     cmp x9, #31
     b.eq 3f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x14, [_cpu, #CPU_sp]
 4:  cmp x10, #31
     b.eq 5f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 6f
 5:  mov x15, #0
 6:  lsl x15, x15, x12
@@ -1158,13 +1056,11 @@
 
 // STRH Wt, [Xn, Xm{, LSL #shift}] - fused 16-bit store, register offset
 .gadget store16_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
@@ -1172,12 +1068,12 @@
     ubfx x12, x22, #24, #3
     cmp x9, #31
     b.eq 3f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x14, [_cpu, #CPU_sp]
 4:  cmp x10, #31
     b.eq 5f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 6f
 5:  mov x15, #0
 6:  lsl x15, x15, x12
@@ -1193,13 +1089,11 @@
 
 // STRB Wt, [Xn, Xm{, LSL #shift}] - fused 8-bit store, register offset
 .gadget store8_reg
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x11, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x23, #0
 2:  ubfx x9, x22, #8, #5
@@ -1207,12 +1101,12 @@
     ubfx x12, x22, #24, #3
     cmp x9, #31
     b.eq 3f
-    ldr x14, [x11, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x14, [_cpu, #CPU_sp]
 4:  cmp x10, #31
     b.eq 5f
-    ldr x15, [x11, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 6f
 5:  mov x15, #0
 6:  lsl x15, x15, x12
@@ -1241,8 +1135,7 @@
 
 .gadget atomic_rmw
     mov x23, _addr              // save address
-    ldr x22, [_pc]              // load params
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8              // load params
 
     and x9, x22, #0x1f          // rs
     ubfx x10, x22, #8, #2       // size
@@ -1285,8 +1178,7 @@ atomic_rmw_segfault:
 
 .gadget atomic_cas
     mov x23, _addr              // save address
-    ldr x22, [_pc]              // load params
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8              // load params
 
     and x9, x22, #0x1f          // rs (expected/result)
     ubfx x10, x22, #8, #5       // rt (new value)
@@ -1336,8 +1228,7 @@ atomic_cas_segfault:
 
 .gadget atomic_casp
     mov x23, _addr              // save address
-    ldr x22, [_pc]              // rs | rt<<8 | size<<16 (size 2=32-pair, 3=64-pair)
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8              // rs | rt<<8 | size<<16 (size 2=32-pair, 3=64-pair)
 
     and x9, x22, #0x1f          // rs (expected/result lo; hi is rs+1)
     ubfx x10, x22, #8, #5       // rt (desired lo; hi is rt+1)
@@ -1450,8 +1341,7 @@ atomic_casp_segfault:
  * Code stream: [gadget addr][rt]
  */
 .gadget ic_ivau
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f          // rt
     add x10, _cpu, #CPU_x0
     cmp x9, #31
@@ -1475,20 +1365,18 @@ atomic_casp_segfault:
  * Using 16-bit signed extraction to handle all cases
  */
 .gadget update_base
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     asr x10, x8, #8         // offset (sign-extended from gen.c packing)
 
     // Load current base register and update with offset
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add x12, x12, x10
     and x12, x12, #0xffffffffffff
-    str x12, [x11, x9, lsl #3]
+    str x12, [_cpu, x9, lsl #3]
     gret
 1:  // SP update
     ldr x12, [_cpu, #CPU_sp]
@@ -1505,17 +1393,15 @@ atomic_casp_segfault:
  * NOT _addr which has been transformed to a host pointer by read_prep.
  */
 .gadget writeback_addr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ldr x10, [_cpu, #LOCAL_value_addr]  // guest address from calc_addr_imm
 
     // Store guest address to register
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    str x10, [x11, x9, lsl #3]
+    str x10, [_cpu, x9, lsl #3]
     gret
 1:  // SP writeback
     str x10, [_cpu, #CPU_sp]
@@ -1526,16 +1412,14 @@ atomic_casp_segfault:
  * Code stream: [gadget addr][rn]
  */
 .gadget calc_addr_base
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
 
     // Load base register (or SP if rn == 31)
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr _addr, [x11, x9, lsl #3]
+    ldr _addr, [_cpu, x9, lsl #3]
     gret
 1:  ldr _addr, [_cpu, #CPU_sp]
     gret
@@ -1549,83 +1433,75 @@ atomic_casp_segfault:
 
 // LDP Xn, Xm, [addr] - 64-bit load pair (inline TLB)
 .gadget ldp64
-    ldr x22, [_pc]              // rt | rt2<<8
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8              // rt | rt2<<8
     mov x24, _addr
     read_prep 128, ldp64_1      // 16 bytes: cross-page if offset > 0xff0
     ldr x23, [_addr]            // val1
     ldr x25, [_addr, #8]        // val2
     and x8, x22, #0x1f          // rt
     ubfx x9, x22, #8, #5        // rt2
-    add x10, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    str x23, [x10, x8, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
 1:  cmp x9, #31
     b.eq 2f
-    str x25, [x10, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 2:  mov _addr, x24
     gret
     read_bullshit 128, ldp64_1
 
 // LDP Wn, Wm, [addr] - 32-bit load pair (inline TLB)
 .gadget ldp32
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     mov x24, _addr
     read_prep 64, ldp32_1       // 8 bytes total (2x4): cross-page if offset > 0xff8
     ldr w23, [_addr]            // val1 (32-bit, zero-extended to x23)
     ldr w25, [_addr, #4]        // val2 (32-bit, zero-extended to x25)
     and x8, x22, #0x1f          // rt
     ubfx x9, x22, #8, #5        // rt2
-    add x10, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    str x23, [x10, x8, lsl #3]  // store zero-extended 64-bit
+    str x23, [_cpu, x8, lsl #3]  // store zero-extended 64-bit
 1:  cmp x9, #31
     b.eq 2f
-    str x25, [x10, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 2:  mov _addr, x24
     gret
     read_bullshit 64, ldp32_1
 
 // LDPSW Xt, Xt2, [addr] - load pair of signed words into X registers (inline TLB)
 .gadget ldpsw
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     mov x24, _addr
     read_prep 64, ldpsw_1       // 8 bytes total (2x4): cross-page if offset > 0xff8
     ldrsw x23, [_addr]          // val1 (32-bit sign-extended to x23)
     ldrsw x25, [_addr, #4]      // val2 (32-bit sign-extended to x25)
     and x8, x22, #0x1f          // rt
     ubfx x9, x22, #8, #5        // rt2
-    add x10, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    str x23, [x10, x8, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
 1:  cmp x9, #31
     b.eq 2f
-    str x25, [x10, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 2:  mov _addr, x24
     gret
     read_bullshit 64, ldpsw_1
 
 // STP Xn, Xm, [addr] - 64-bit store pair (inline TLB)
 .gadget stp64
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     // Load register values before write_prep (which clobbers x8-x10)
     and x8, x22, #0x1f          // rt
     ubfx x9, x22, #8, #5        // rt2
-    add x10, _cpu, #CPU_x0
     mov x23, #0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x10, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
 1:  mov x25, #0
     cmp x9, #31
     b.eq 2f
-    ldr x25, [x10, x9, lsl #3]
+    ldr x25, [_cpu, x9, lsl #3]
 2:  mov x24, _addr
     write_prep 128, stp64_1     // 16 bytes
     str x23, [_addr]
@@ -1637,19 +1513,17 @@ atomic_casp_segfault:
 
 // STP Wn, Wm, [addr] - 32-bit store pair (inline TLB)
 .gadget stp32
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f          // rt
     ubfx x9, x22, #8, #5        // rt2
-    add x10, _cpu, #CPU_x0
     mov x23, #0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x10, x8, lsl #3]  // load full 64-bit (upper 32 bits zero for W-reg ops)
+    ldr x23, [_cpu, x8, lsl #3]  // load full 64-bit (upper 32 bits zero for W-reg ops)
 1:  mov x25, #0
     cmp x9, #31
     b.eq 2f
-    ldr x25, [x10, x9, lsl #3]
+    ldr x25, [_cpu, x9, lsl #3]
 2:  mov x24, _addr
     write_prep 64, stp32_1      // 8 bytes total (2x4)
     str w23, [_addr]             // store only low 32 bits
@@ -1680,42 +1554,34 @@ atomic_casp_segfault:
 
 // Fast-path LDP Xt, Xt2, [Xn, #imm] (rn!=31, rt!=31, rt2!=31)
 .gadget ldp64_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5          // rn
     sbfx x10, x22, #24, #16        // signed offset
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]     // base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]     // base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 128, ldp64_imm_fast_1
     ldr x23, [_addr]
     ldr x25, [_addr, #8]
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x11, _cpu, #CPU_x0          // read miss calls C and may clobber x11
-    str x23, [x11, x8, lsl #3]
-    str x25, [x11, x9, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
     gret
     read_bullshit 128, ldp64_imm_fast_1
 
 // Fast-path STP Xt, Xt2, [Xn, #imm] (rn!=31, rt!=31, rt2!=31)
 .gadget stp64_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x10, _cpu, #CPU_x0
-    ldr x23, [x10, x8, lsl #3]     // no XZR check
-    ldr x25, [x10, x9, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]     // no XZR check
+    ldr x25, [_cpu, x9, lsl #3]
     ubfx x9, x22, #16, #5           // rn
     sbfx x10, x22, #24, #16         // signed offset
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]     // no SP check
+    ldr x12, [_cpu, x9, lsl #3]     // no SP check
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 128, stp64_imm_fast_1
     str x23, [_addr]
     str x25, [_addr, #8]
@@ -1725,64 +1591,53 @@ atomic_casp_segfault:
 
 // Fast-path LDP Wt, Wt2, [Xn, #imm] (rn!=31, rt!=31, rt2!=31)
 .gadget ldp32_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5          // rn
     sbfx x10, x22, #24, #16        // signed offset
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]     // base (no SP check)
+    ldr x12, [_cpu, x9, lsl #3]     // base (no SP check)
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 64, ldp32_imm_fast_1   // 8 bytes (2x4)
     ldr w23, [_addr]
     ldr w25, [_addr, #4]
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x11, _cpu, #CPU_x0          // read miss calls C and may clobber x11
-    str x23, [x11, x8, lsl #3]
-    str x25, [x11, x9, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
     gret
     read_bullshit 64, ldp32_imm_fast_1
 
 // Fast-path LDPSW Xt, Xt2, [Xn, #imm] (rn!=31, rt!=31, rt2!=31)
 .gadget ldpsw_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5          // rn
     ubfx x10, x22, #24, #16
     sxth x10, w10                  // sign-extend offset
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     read_prep 64, ldpsw_imm_fast_1 // 8 bytes (2x4)
     ldrsw x23, [_addr]
     ldrsw x25, [_addr, #4]
     and x8, x22, #0x1f             // rt
     ubfx x9, x22, #8, #5           // rt2
-    str x23, [x11, x8, lsl #3]
-    str x25, [x11, x9, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
     gret
     read_bullshit 64, ldpsw_imm_fast_1
 
 // Fast-path STP Wt, Wt2, [Xn, #imm] (rn!=31, rt!=31, rt2!=31)
 .gadget stp32_imm_fast
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x10, _cpu, #CPU_x0
-    ldr x23, [x10, x8, lsl #3]     // no XZR check
-    ldr x25, [x10, x9, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]     // no XZR check
+    ldr x25, [_cpu, x9, lsl #3]
     ubfx x9, x22, #16, #5           // rn
     sbfx x10, x22, #24, #16         // signed offset
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]     // no SP check
+    ldr x12, [_cpu, x9, lsl #3]     // no SP check
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
-    mov x24, _addr
     write_prep 64, stp32_imm_fast_1  // 8 bytes (2x4)
     str w23, [_addr]
     str w25, [_addr, #4]
@@ -1792,16 +1647,14 @@ atomic_casp_segfault:
 
 // Fused LDP Xt, Xt2, [Xn, #imm] - 64-bit load pair with signed offset
 .gadget ldp64_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     // Unpack parameters
     ubfx x9, x22, #16, #5          // rn
     sbfx x10, x22, #24, #16        // signed offset in bytes
     // Load base register or SP
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -1812,27 +1665,24 @@ atomic_casp_segfault:
     ldr x25, [_addr, #8]            // val2
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x10, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str x23, [x10, x8, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
 3:  cmp x9, #31
     b.eq 4f
-    str x25, [x10, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 4:  mov _addr, x24
     gret
     read_bullshit 128, ldp64_imm_1
 
 // Fused LDP Wt, Wt2, [Xn, #imm] - 32-bit load pair with signed offset
 .gadget ldp32_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5
     sbfx x10, x22, #24, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -1843,28 +1693,25 @@ atomic_casp_segfault:
     ldr w25, [_addr, #4]            // val2 (zero-extended)
     and x8, x22, #0x1f
     ubfx x9, x22, #8, #5
-    add x10, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 3f
-    str x23, [x10, x8, lsl #3]     // store zero-extended 64-bit
+    str x23, [_cpu, x8, lsl #3]     // store zero-extended 64-bit
 3:  cmp x9, #31
     b.eq 4f
-    str x25, [x10, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 4:  mov _addr, x24
     gret
     read_bullshit 64, ldp32_imm_1
 
 // Fused LDPSW Xt, Xt2, [Xn, #imm] - sign-extending word load pair with signed offset
 .gadget ldpsw_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5
     ubfx x10, x22, #24, #16
     sxth x10, w10
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 2f
 1:  ldr x12, [_cpu, #CPU_sp]
 2:  add _addr, x12, x10
@@ -1877,37 +1724,34 @@ atomic_casp_segfault:
     ubfx x9, x22, #8, #5
     cmp x8, #31
     b.eq 3f
-    str x23, [x11, x8, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
 3:  cmp x9, #31
     b.eq 4f
-    str x25, [x11, x9, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 4:  mov _addr, x24
     gret
     read_bullshit 64, ldpsw_imm_1
 
 // Fused STP Xt, Xt2, [Xn, #imm] - 64-bit store pair with signed offset
 .gadget stp64_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     // Load register values before write_prep (which clobbers x8-x10)
     and x8, x22, #0x1f              // rt
     ubfx x9, x22, #8, #5            // rt2
-    add x10, _cpu, #CPU_x0
     mov x23, #0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x10, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
 1:  mov x25, #0
     cmp x9, #31
     b.eq 2f
-    ldr x25, [x10, x9, lsl #3]
+    ldr x25, [_cpu, x9, lsl #3]
 2:  // Calculate address
     ubfx x9, x22, #16, #5           // rn
     sbfx x10, x22, #24, #16         // signed offset
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -1923,25 +1767,22 @@ atomic_casp_segfault:
 
 // Fused STP Wt, Wt2, [Xn, #imm] - 32-bit store pair with signed offset
 .gadget stp32_imm
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x8, x22, #0x1f
     ubfx x9, x22, #8, #5
-    add x10, _cpu, #CPU_x0
     mov x23, #0
     cmp x8, #31
     b.eq 1f
-    ldr x23, [x10, x8, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
 1:  mov x25, #0
     cmp x9, #31
     b.eq 2f
-    ldr x25, [x10, x9, lsl #3]
+    ldr x25, [_cpu, x9, lsl #3]
 2:  ubfx x9, x22, #16, #5
     sbfx x10, x22, #24, #16
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 3f
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     b 4f
 3:  ldr x12, [_cpu, #CPU_sp]
 4:  add _addr, x12, x10
@@ -1968,8 +1809,7 @@ atomic_casp_segfault:
 
     // Store ADRP result to rd (so subsequent code can use it)
     ubfx x9, x22, #5, #5        // rd (ADRP destination register)
-    add x11, _cpu, #CPU_x0
-    str x23, [x11, x9, lsl #3]  // cpu->x[rd] = adrp_target
+    str x23, [_cpu, x9, lsl #3]  // cpu->x[rd] = adrp_target
 
     // Compute final address = adrp_target + ldr_offset
     ubfx x10, x22, #16, #16     // ldr_offset (unsigned, scaled)
@@ -1983,8 +1823,7 @@ atomic_casp_segfault:
 
     // Store to guest ldr_rt
     and x8, x22, #0x1f          // ldr_rt
-    add x11, _cpu, #CPU_x0
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
     mov _addr, x24
     gret
     read_bullshit 64, fused_adrp_ldr64_1
@@ -2006,15 +1845,14 @@ atomic_casp_segfault:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and LDR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_ldr64_sub
     add x16, x15, x11
     b fused_addsub_ldr64_store_base
 fused_addsub_ldr64_sub:
     sub x16, x15, x11
 fused_addsub_ldr64_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
 
     str x23, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x10, x22, #40, #12     // LDR imm12, scaled by 8
@@ -2027,8 +1865,7 @@ fused_addsub_ldr64_store_base:
     ldr _tmp, [_addr]
 
     ubfx x8, x22, #32, #5       // ldr_rt
-    add x11, _cpu, #CPU_x0
-    str _tmp, [x11, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
     mov _addr, x24
     gret
     read_bullshit 64, fused_addsub_ldr64_imm_1
@@ -2051,15 +1888,14 @@ fused_addsub_ldr64_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and LDR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_ldr32_sub
     add x16, x15, x11
     b fused_addsub_ldr32_store_base
 fused_addsub_ldr32_sub:
     sub x16, x15, x11
 fused_addsub_ldr32_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
 
     str x23, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x10, x22, #40, #12     // LDR imm12, scaled by 4
@@ -2072,8 +1908,7 @@ fused_addsub_ldr32_store_base:
     ldr w0, [_addr]
 
     ubfx x8, x22, #32, #5       // ldr_rt
-    add x11, _cpu, #CPU_x0
-    str x0, [x11, x8, lsl #3]   // zero-extended 32→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 32→64
     mov _addr, x24
     gret
     read_bullshit 32, fused_addsub_ldr32_imm_1
@@ -2096,15 +1931,14 @@ fused_addsub_ldr32_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and LDR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_ldr16_sub
     add x16, x15, x11
     b fused_addsub_ldr16_store_base
 fused_addsub_ldr16_sub:
     sub x16, x15, x11
 fused_addsub_ldr16_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
 
     str x23, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x10, x22, #40, #12     // LDRH imm12, scaled by 2
@@ -2117,8 +1951,7 @@ fused_addsub_ldr16_store_base:
     ldrh w0, [_addr]
 
     ubfx x8, x22, #32, #5       // ldr_rt
-    add x11, _cpu, #CPU_x0
-    str x0, [x11, x8, lsl #3]   // zero-extended 16→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 16→64
     mov _addr, x24
     gret
     read_bullshit 16, fused_addsub_ldr16_imm_1
@@ -2141,15 +1974,14 @@ fused_addsub_ldr16_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and LDR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_ldr8_sub
     add x16, x15, x11
     b fused_addsub_ldr8_store_base
 fused_addsub_ldr8_sub:
     sub x16, x15, x11
 fused_addsub_ldr8_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before LDR
 
     str x23, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x10, x22, #40, #12     // LDRB imm12, scaled by 1
@@ -2161,8 +1993,7 @@ fused_addsub_ldr8_store_base:
     ldrb w0, [_addr]
 
     ubfx x8, x22, #32, #5       // ldr_rt
-    add x11, _cpu, #CPU_x0
-    str x0, [x11, x8, lsl #3]   // zero-extended 8→64
+    str x0, [_cpu, x8, lsl #3]   // zero-extended 8→64
     mov _addr, x24
     gret
     read_bullshit 8, fused_addsub_ldr8_imm_1
@@ -2184,19 +2015,18 @@ fused_addsub_ldr8_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and STR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_str64_sub
     add x16, x15, x11
     b fused_addsub_str64_store_base
 fused_addsub_str64_sub:
     sub x16, x15, x11
 fused_addsub_str64_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before STR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before STR
 
     str x25, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x8, x22, #32, #5       // str_rt
-    ldr x23, [x14, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
+    ldr x23, [_cpu, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
     ubfx x10, x22, #40, #12     // STR imm12, scaled by 8
     lsl x10, x10, #3
     add _addr, x16, x10
@@ -2228,19 +2058,18 @@ fused_addsub_str64_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and STR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_str32_sub
     add x16, x15, x11
     b fused_addsub_str32_store_base
 fused_addsub_str32_sub:
     sub x16, x15, x11
 fused_addsub_str32_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before STR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before STR
 
     str x25, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x8, x22, #32, #5       // str_rt
-    ldr x23, [x14, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
+    ldr x23, [_cpu, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
     ubfx x10, x22, #40, #12     // STR imm12, scaled by 4
     lsl x10, x10, #2
     add _addr, x16, x10
@@ -2272,19 +2101,18 @@ fused_addsub_str32_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and STR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_str16_sub
     add x16, x15, x11
     b fused_addsub_str16_store_base
 fused_addsub_str16_sub:
     sub x16, x15, x11
 fused_addsub_str16_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before STR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before STR
 
     str x25, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x8, x22, #32, #5       // str_rt
-    ldr x23, [x14, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
+    ldr x23, [_cpu, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
     ubfx x10, x22, #40, #12     // STRH imm12, scaled by 2
     lsl x10, x10, #1
     add _addr, x16, x10
@@ -2316,19 +2144,18 @@ fused_addsub_str16_store_base:
     and x9, x22, #0x1f          // rd = ADD/SUB destination and STR base
     ubfx x10, x22, #8, #5       // add/sub rn
     ubfx x11, x22, #16, #12     // add/sub imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     tbnz x22, #28, fused_addsub_str8_sub
     add x16, x15, x11
     b fused_addsub_str8_store_base
 fused_addsub_str8_sub:
     sub x16, x15, x11
 fused_addsub_str8_store_base:
-    str x16, [x14, x9, lsl #3]  // ADD/SUB side effect is visible before STR
+    str x16, [_cpu, x9, lsl #3]  // ADD/SUB side effect is visible before STR
 
     str x25, [_cpu, #LOCAL_jit_saved_pc]
     ubfx x8, x22, #32, #5       // str_rt
-    ldr x23, [x14, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
+    ldr x23, [_cpu, x8, lsl #3]  // store value after ADD/SUB, so rt==rd is correct
     ubfx x10, x22, #40, #12     // STRB imm12, scaled by 1
     add _addr, x16, x10
     and _addr, _addr, #0xffffffffffff
@@ -2358,8 +2185,7 @@ fused_addsub_str8_store_base:
     ubfx x9, x22, #8, #5        // rn
     ubfx x10, x22, #16, #12     // imm12, scaled by 8
     lsl x10, x10, #3
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
     mov x24, _addr
@@ -2403,8 +2229,7 @@ fused_ldr64_cbz_t_unchained:
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #12
     lsl x10, x10, #3
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
     mov x24, _addr
@@ -2548,8 +2373,7 @@ fused_ldr64_sp_cbnz_t_unchained:
     ubfx x9, x22, #8, #5        // rn
     ubfx x10, x22, #16, #12     // imm12, scaled by 4
     lsl x10, x10, #2
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
     mov x24, _addr
@@ -2593,8 +2417,7 @@ fused_ldr32_cbz_t_unchained:
     ubfx x9, x22, #8, #5
     ubfx x10, x22, #16, #12
     lsl x10, x10, #2
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
     add _addr, x12, x10
     and _addr, _addr, #0xffffffffffff
     mov x24, _addr
@@ -3117,8 +2940,7 @@ fused_ldr8_cbnz_t_unchained:
 
     // Store to rd
     and x9, x22, #0x1f          // rd
-    add x11, _cpu, #CPU_x0
-    str x8, [x11, x9, lsl #3]
+    str x8, [_cpu, x9, lsl #3]
     gret
 
 /*
@@ -3129,8 +2951,7 @@ fused_ldr8_cbnz_t_unchained:
  */
 
 .gadget simd_load_interleaved
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     mov x23, _addr              // save address
 
     save_c
@@ -3161,8 +2982,7 @@ simd_interleaved_read_segfault:
     b fiber_exit
 
 .gadget simd_store_interleaved
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     mov x23, _addr              // save address
 
     save_c
@@ -3200,35 +3020,32 @@ simd_interleaved_write_segfault:
 // Advance _addr by immediate value
 // Code stream: [gadget addr][imm]
 .gadget advance_addr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     add _addr, _addr, x8
     gret
 
 // Update base register from another register (for post-indexed addressing)
 // Code stream: [gadget addr][rn | rm<<8]
 .gadget update_base_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn (base register to update)
     ubfx x10, x8, #8, #5    // rm (offset register)
 
     // Load offset from Rm
-    add x11, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x12, [x11, x10, lsl #3]
+    ldr x12, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x12, #0
 2:
     // Load current base and update
     cmp x9, #31
     b.eq 3f
-    ldr x13, [x11, x9, lsl #3]
+    ldr x13, [_cpu, x9, lsl #3]
     add x13, x13, x12
     and x13, x13, #0xffffffffffff
-    str x13, [x11, x9, lsl #3]
+    str x13, [_cpu, x9, lsl #3]
     gret
 3:  // Update SP
     ldr x13, [_cpu, #CPU_sp]
@@ -3243,8 +3060,7 @@ simd_interleaved_write_segfault:
  * Used between multi-element single-structure load/stores (LD2/ST2/LD3/ST3/LD4/ST4)
  */
 .gadget addr_add_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     add _addr, _addr, x8
     and _addr, _addr, #0xffffffffffff
     gret
@@ -3266,8 +3082,7 @@ simd_interleaved_write_segfault:
  * LD1 {Vt.B}[lane], [Xn] - Load single byte to vector lane
  */
 .gadget ld1_single_b
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt (vector reg index)
     ubfx x25, x22, #8, #8       // lane_offset (byte offset)
 
@@ -3289,8 +3104,7 @@ simd_interleaved_write_segfault:
  * LD1 {Vt.H}[lane], [Xn] - Load single halfword to vector lane
  */
 .gadget ld1_single_h
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3311,8 +3125,7 @@ simd_interleaved_write_segfault:
  * LD1 {Vt.S}[lane], [Xn] - Load single word to vector lane
  */
 .gadget ld1_single_s
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3333,8 +3146,7 @@ simd_interleaved_write_segfault:
  * LD1 {Vt.D}[lane], [Xn] - Load single doubleword to vector lane
  */
 .gadget ld1_single_d
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3362,8 +3174,7 @@ simd_interleaved_write_segfault:
  * Address should already be in _addr (x7) from calc_addr_imm
  */
 .gadget ld1r_vec
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt (vector reg index)
     ubfx x25, x22, #8, #8       // size (0=B, 1=H, 2=S, 3=D)
     ubfx x26, x22, #16, #8      // Q
@@ -3437,8 +3248,7 @@ ld1r_store_64:
  * Reads 2 consecutive elements, replicates each to Vt and V(t+1) mod 32
  */
 .gadget ld2r_vec
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt
     ubfx x25, x22, #8, #8       // size
     ubfx x26, x22, #16, #8      // Q
@@ -3517,8 +3327,7 @@ ld2r_store_64:
  * LD3R {Vt.T, Vt2.T, Vt3.T}, [Xn] - Load 3 elements and replicate
  */
 .gadget ld3r_vec
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt
     ubfx x25, x22, #8, #8       // size
     ubfx x26, x22, #16, #8      // Q
@@ -3615,8 +3424,7 @@ ld3r_store_64:
  * LD4R {Vt.T, Vt2.T, Vt3.T, Vt4.T}, [Xn] - Load 4 elements and replicate
  */
 .gadget ld4r_vec
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt
     ubfx x25, x22, #8, #8       // size
     ubfx x26, x22, #16, #8      // Q
@@ -3729,8 +3537,7 @@ ld4r_store_64:
  * ST1 {Vt.B}[lane], [Xn] - Store single byte from vector lane
  */
 .gadget st1_single_b
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt
     ubfx x25, x22, #8, #8       // lane_offset
 
@@ -3753,8 +3560,7 @@ ld4r_store_64:
  * ST1 {Vt.H}[lane], [Xn] - Store single halfword from vector lane
  */
 .gadget st1_single_h
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3776,8 +3582,7 @@ ld4r_store_64:
  * ST1 {Vt.S}[lane], [Xn] - Store single word from vector lane
  */
 .gadget st1_single_s
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3799,8 +3604,7 @@ ld4r_store_64:
  * ST1 {Vt.D}[lane], [Xn] - Store single doubleword from vector lane
  */
 .gadget st1_single_d
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f
     ubfx x25, x22, #8, #8
 
@@ -3825,8 +3629,7 @@ ld4r_store_64:
  * Loads value, saves addr+value to cpu excl_addr/excl_val, stores to Rt
  */
 .gadget ldxr
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
 
     and x23, x22, #0x1f        // rt
     ubfx x11, x22, #8, #2      // size (0=8b, 1=16b, 2=32b, 3=64b)
@@ -3873,8 +3676,7 @@ ldxr_done:
     // Store to Rt (unless Rt == 31 / XZR)
     cmp x23, #31
     b.eq 1f
-    add x9, _cpu, #CPU_x0
-    str _tmp, [x9, x23, lsl #3]
+    str _tmp, [_cpu, x23, lsl #3]
 1:  gret
 
     read_bullshit 8, ldxr_8
@@ -3889,8 +3691,7 @@ ldxr_done:
  * Checks excl_addr match, does atomic CAS, stores result to Rs
  */
 .gadget stxr
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
 
     and x23, x22, #0x1f         // rt (new value register)
     ubfx x25, x22, #8, #5       // rs (status result register)
@@ -4056,8 +3857,7 @@ stxr_segfault:
  * Expects _addr = guest address (from calc_addr_imm)
  */
 .gadget ldxp_c
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rt
     ubfx x25, x22, #8, #5       // rt2
     ubfx x26, x22, #16, #2      // size
@@ -4120,8 +3920,7 @@ ldxp_c_segfault:
  * Expects _addr = guest address (from calc_addr_imm)
  */
 .gadget stxp_c
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rs (status result)
     ubfx x24, x22, #8, #5       // rt (new lo)
     ubfx x25, x22, #16, #5      // rt2 (new hi)
@@ -4203,8 +4002,7 @@ stxp_c_segfault:
 // a single 8-byte CAS via c_atomic_cas (size=3), then split the old value back
 // into Ws / W(s+1). This is NOT a 128-bit op (that would be the 64-bit CASP).
 .gadget atomic_casp32
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     and x23, x22, #0x1f         // rs
     ubfx x25, x22, #8, #5       // rt
     mov x24, _addr              // save guest address
@@ -4279,11 +4077,9 @@ stxp_c_segfault:
  */
 .macro gpr_ldst_simm name, kind, bytes, mode
 .gadget \name
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #8, #5            // rn (31 = SP)
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]      // base
+    ldr x12, [_cpu, x9, lsl #3]      // base
 .if \mode == 2
     mov _addr, x12
 .else
@@ -4293,7 +4089,7 @@ stxp_c_segfault:
 .endif
 .if \kind == 3
     and x8, x22, #0x1f
-    ldr x23, [x11, x8, lsl #3]      // value (rt != 31)
+    ldr x23, [_cpu, x8, lsl #3]      // value (rt != 31)
 .endif
     mov x24, _addr
 .if \kind == 3
@@ -4336,19 +4132,17 @@ stxp_c_segfault:
     .endif
   .endif
     and x8, x22, #0x1f
-    add x11, _cpu, #CPU_x0          // read miss calls C and may clobber x11
-    str x0, [x11, x8, lsl #3]
+    str x0, [_cpu, x8, lsl #3]
 .endif
 .if \mode != 0
-    add x11, _cpu, #CPU_x0
     ubfx x9, x22, #8, #5
   .if \mode == 1
-    str x24, [x11, x9, lsl #3]      // pre: rn = address
+    str x24, [_cpu, x9, lsl #3]      // pre: rn = address
   .else
     sbfx x10, x22, #16, #16
     add x12, x24, x10
     and x12, x12, #0xffffffffffff
-    str x12, [x11, x9, lsl #3]      // post: rn = base + imm
+    str x12, [_cpu, x9, lsl #3]      // post: rn = base + imm
   .endif
 .endif
     gret
@@ -4386,11 +4180,9 @@ gpr_ldst_simm st8_simm_m\mode, 3, 1, \mode
  */
 .macro gpr_pair_wb name, is_load, bytes, mode
 .gadget \name
-    ldr x22, [_pc]
-    add _pc, _pc, #8
+    ldr x22, [_pc], #8
     ubfx x9, x22, #16, #5           // rn (31 = SP)
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x9, lsl #3]
+    ldr x12, [_cpu, x9, lsl #3]
 .if \mode == 2
     mov _addr, x12
 .else
@@ -4401,8 +4193,8 @@ gpr_ldst_simm st8_simm_m\mode, 3, 1, \mode
 .if \is_load == 0
     and x8, x22, #0x1f
     ubfx x9, x22, #8, #5
-    ldr x23, [x11, x8, lsl #3]
-    ldr x25, [x11, x9, lsl #3]
+    ldr x23, [_cpu, x8, lsl #3]
+    ldr x25, [_cpu, x9, lsl #3]
 .endif
     mov x24, _addr
 .if \is_load
@@ -4416,9 +4208,8 @@ gpr_ldst_simm st8_simm_m\mode, 3, 1, \mode
   .endif
     and x8, x22, #0x1f
     ubfx x9, x22, #8, #5
-    add x11, _cpu, #CPU_x0          // read miss calls C and may clobber x11
-    str x23, [x11, x8, lsl #3]
-    str x25, [x11, x9, lsl #3]
+    str x23, [_cpu, x8, lsl #3]
+    str x25, [_cpu, x9, lsl #3]
 .else
     write_prep (\bytes*16), \name\()_1
   .if \bytes == 8
@@ -4429,16 +4220,15 @@ gpr_ldst_simm st8_simm_m\mode, 3, 1, \mode
     str w25, [_addr, #4]
   .endif
     write_done (\bytes*16), \name\()_1
-    add x11, _cpu, #CPU_x0
 .endif
     ubfx x9, x22, #16, #5
 .if \mode == 1
-    str x24, [x11, x9, lsl #3]      // pre: rn = address
+    str x24, [_cpu, x9, lsl #3]      // pre: rn = address
 .else
     sbfx x10, x22, #24, #16
     add x12, x24, x10
     and x12, x12, #0xffffffffffff
-    str x12, [x11, x9, lsl #3]      // post: rn = base + offset
+    str x12, [_cpu, x9, lsl #3]      // post: rn = base + offset
 .endif
     gret
 .if \is_load

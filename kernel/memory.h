@@ -48,6 +48,10 @@ struct mem {
 
     struct mem_reservation *reservations;
 
+    // Set (under the write lock) while a copy-on-write page is replaced on
+    // behalf of the only thread that could have a translation of it.
+    bool replacing_own_page;
+
     wrlock_t lock;
     lock_t cow_lock;
 };

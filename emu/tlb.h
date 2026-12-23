@@ -25,7 +25,7 @@ struct fiber_frame;
 struct tlb {
     struct mmu *mmu;
     page_t dirty_page;
-    unsigned mem_changes;
+    uint64_t mem_changes;   // mmu->changes this TLB was last checked against
     // this is basically one of the return values of tlb_handle_miss, tlb_{read,write}, and __tlb_{read,write}_cross_page
     // yes, this sucks
     addr_t segfault_addr;
@@ -39,18 +39,32 @@ struct tlb {
 
     // Persistent fiber_frame (avoids malloc/free + ret_cache zeroing per syscall)
     struct fiber_frame *frame;
+
+    // Last page instructions were decoded from (tlb_read_exec).
+    page_t exec_page;
+    uint64_t exec_gen;   // mmu->changes it is valid for; 0: none
+    const char *exec_data;
 };
 
-#define TLB_INDEX(addr) ((((addr >> PAGE_BITS) ^ (addr >> (PAGE_BITS + TLB_BITS))) & (TLB_SIZE - 1)))
+// Neighbouring pages always differ in index: adding one page adds 1 or 2 to the
+// sum. (An XOR of the two parts does not guarantee that at 128 GB boundaries.)
+// The inline lookups in the gadgets and the JIT rely on it: they compare the
+// entry of the first byte with the page of the last one.
+#define TLB_INDEX(addr) ((((addr) >> PAGE_BITS) + ((addr) >> (PAGE_BITS + TLB_BITS))) & (TLB_SIZE - 1))
 #ifdef GUEST_ARM64
 #define TLB_PAGE(addr) ((addr) & 0xfffffffffffff000ULL)
 #else
 #define TLB_PAGE(addr) ((addr) & 0xfffff000)
 #endif
+// mmu->changes: a number unique to the address space above, its mapping
+// generation below. A new space at a freed one's address never looks the same.
+#define MMU_EPOCH_SHIFT 32
 #define TLB_PAGE_EMPTY 1
 void tlb_refresh(struct tlb *tlb, struct mmu *mmu);
 void tlb_free(struct tlb *tlb);
 void tlb_flush(struct tlb *tlb);
+void tlb_changed(struct tlb *tlb);
+extern __thread page_t tlb_filling_page;
 void *tlb_handle_miss(struct tlb *tlb, addr_t addr, int type);
 
 forceinline __no_instrument void *__tlb_read_ptr(struct tlb *tlb, addr_t addr) {
@@ -76,8 +90,13 @@ forceinline bool tlb_read_exec(struct tlb *tlb, addr_t addr, void *out, unsigned
     while (size) {
         unsigned part = PAGE_SIZE - PGOFFSET(addr);
         if (part > size) part = size;
-        const void *ptr = mmu_translate(tlb->mmu, addr, MEM_EXEC);
-        if (!ptr) { tlb->segfault_addr = addr; return false; }
+        uint64_t gen = __atomic_load_n(&tlb->mmu->changes, __ATOMIC_ACQUIRE);
+        if (gen != tlb->exec_gen || PAGE(addr) != tlb->exec_page) {
+            const char *page = mmu_translate(tlb->mmu, TLB_PAGE(addr), MEM_EXEC);
+            if (!page) { tlb->segfault_addr = addr; return false; }
+            tlb->exec_page = PAGE(addr); tlb->exec_data = page; tlb->exec_gen = gen;
+        }
+        const void *ptr = tlb->exec_data + PGOFFSET(addr);
         memcpy(out, ptr, part);
         out = (char *)out + part; addr += part; size -= part;
     }

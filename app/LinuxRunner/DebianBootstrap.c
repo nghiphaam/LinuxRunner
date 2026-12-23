@@ -99,7 +99,9 @@ int lr_debian_bootstrap_diagnosed(const char *const *packages,size_t count,const
     text(s->destination,sizeof s->destination,output);
     log_event(s,2,"operation=start libarchive=\"%s\" host_page=%ld guest_page=4096 extraction=guest_tar_only",archive_version_string(),sysconf(_SC_PAGESIZE));
     if(cancelled(s))goto done;
-    if(archive_write_set_format_pax_restricted(writer)!=ARCHIVE_OK||archive_write_set_format_option(writer,"pax","hdrcharset","BINARY")!=ARCHIVE_OK||archive_write_add_filter_gzip(writer)!=ARCHIVE_OK){fail(s,writer,"codec_configuration","writer_configure",ENOTSUP,NULL);goto done;}
+    // The archive is read back once, by the importer, and deleted: spend as
+    // little time compressing it as possible.
+    if(archive_write_set_format_pax_restricted(writer)!=ARCHIVE_OK||archive_write_set_format_option(writer,"pax","hdrcharset","BINARY")!=ARCHIVE_OK||archive_write_add_filter_gzip(writer)!=ARCHIVE_OK||archive_write_set_filter_option(writer,"gzip","compression-level","1")!=ARCHIVE_OK){fail(s,writer,"codec_configuration","writer_configure",ENOTSUP,NULL);goto done;}
     // Linux filenames are byte strings. Preserve them in PAX rather than
     // converting through the native app process locale (normally C on iOS).
     log_event(s,2,"operation=filename_policy hdrcharset=BINARY locale_conversion=disabled");

@@ -691,6 +691,13 @@ void ptrace_syscall_stop(void) {
 }
 
 void receive_signals() {
+    // After nearly every system call there is nothing to do. A sender queues
+    // the signal and then pokes this thread, so one that arrives while this
+    // looks (as one arriving just after the locked look below) is found at the
+    // next block boundary.
+    if (__atomic_load_n(&current->queue.next, __ATOMIC_ACQUIRE) == &current->queue && !current->has_saved_mask &&
+            !__atomic_load_n(&current->group->stopped, __ATOMIC_ACQUIRE) && !current->syscall_restart_always)
+        return;
     lock(&current->group->lock);
     bool was_stopped = current->group->stopped;
     unlock(&current->group->lock);

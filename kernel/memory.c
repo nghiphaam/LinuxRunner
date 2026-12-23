@@ -15,6 +15,7 @@
 #include "kernel/memory.h"
 #include "kernel/page_pool.h"
 #include "asbestos/asbestos.h"
+#include "emu/tlb.h"
 #include "kernel/vdso.h"
 #include "kernel/task.h"
 #include "kernel/resource.h"
@@ -51,7 +52,10 @@ void mem_init(struct mem *mem) {
     mem->reservations = NULL;
     mem->mmu.ops = &mem_mmu_ops;
     mem->mmu.asbestos = asbestos_new(&mem->mmu);
-    mem->mmu.changes = 0;
+    // See MMU_EPOCH_SHIFT (emu/tlb.h).
+    static _Atomic uint32_t epoch;
+    mem->mmu.changes = (uint64_t) (atomic_fetch_add(&epoch, 1) + 1) << MMU_EPOCH_SHIFT;
+    mem->replacing_own_page = false;
     wrlock_init(&mem->lock);
     lock_init(&mem->cow_lock);
 }
@@ -214,14 +218,16 @@ static void pt_node_free(void *node, int level) {
 
 void mem_destroy(struct mem *mem) {
     write_wrlock(&mem->lock);
+    // The last user is gone: free the translations as a whole first, instead of
+    // taking every block out of its lists as its page is unmapped.
+    asbestos_free(mem->mmu.asbestos);
+    mem->mmu.asbestos = NULL;
     pt_unmap_always(mem, 0, MEM_PAGES);
     while (mem->reservations) {
         struct mem_reservation *r = mem->reservations;
         mem->reservations = r->next;
         free(r);
     }
-    asbestos_free(mem->mmu.asbestos);
-    mem->mmu.asbestos = NULL;
     pt_node_free(mem->pgdir, 0);
     mem->pgdir = NULL;
     write_wrunlock(&mem->lock);
@@ -559,7 +565,9 @@ static int pt_map_accounted(struct mem *mem, page_t start, pages_t pages,
     if (!precharged && anon_page_is_charged(flags))
         atomic_fetch_add(&anon_page_count, (long)pages);
 #endif
-    mem_changed(mem);
+    // No mem_changed(): replacing a page advanced the generation in pt_unmap(),
+    // and a page that was not mapped is in no TLB (misses are not cached).
+    // Growing the heap or the stack therefore keeps every translation.
     return 0;
 }
 
@@ -596,14 +604,17 @@ int pt_unmap_always(struct mem *mem, page_t start, pages_t pages) {
 
     mem_remove_reservations(mem, start, pages);
     bool bulk_invalidate = pages > FIBER_PAGE_HASH_SIZE && start + pages >= start;
-    if (bulk_invalidate) asbestos_invalidate_range(mem->mmu.asbestos, start, start + pages);
+    bool translated = mem->mmu.asbestos != NULL;   // not while mem_destroy() runs
+    if (bulk_invalidate && translated) asbestos_invalidate_range(mem->mmu.asbestos, start, start + pages);
 
+    bool removed = false;
     for (page_t page = start; page < start + pages; mem_next_page(mem, &page)) {
         struct pt_entry *pt = mem_pt(mem, page);
         if (pt == NULL)
             continue;
+        removed = true;
 
-        if (!bulk_invalidate) asbestos_invalidate_page(mem->mmu.asbestos, page);
+        if (!bulk_invalidate && translated) asbestos_invalidate_page(mem->mmu.asbestos, page);
         struct data *data = pt->data;
 #if ANON_MMAP_LIMIT_PAGES > 0
         // Decrement per-page for anonymous mappings. This correctly handles
@@ -615,7 +626,7 @@ int pt_unmap_always(struct mem *mem, page_t start, pages_t pages) {
         mem_pt_del(mem, page);
         data_release(data);
     }
-    mem_changed(mem);
+    if (removed && !mem->replacing_own_page) mem_changed(mem);
     return 0;
 }
 
@@ -718,6 +729,7 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
             return _ENOMEM;
         }
     }
+    bool revoked = false;
     for (page_t page = start; page < start + pages; page++) {
         struct pt_entry *entry = mem_pt(mem, page);
         if (entry == NULL)
@@ -740,6 +752,9 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
             }
         }
         entry->flags = new_flags;
+        // A TLB entry can only become wrong by losing a permission. A gained
+        // one is found by the miss it causes (page_if_writable is empty).
+        if (old_flags & ~new_flags & P_RWX) revoked = true;
         if ((old_flags ^ new_flags) & P_EXEC)
             asbestos_invalidate_page(mem->mmu.asbestos, page);
 #if ANON_MMAP_LIMIT_PAGES > 0
@@ -749,9 +764,9 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
 #endif
     }
     int err = mem_set_reservation_flags(mem, start, pages, flags);
+    if (revoked) mem_changed(mem);
     if (err < 0)
         return err;
-    mem_changed(mem);
 #if ANON_MMAP_LIMIT_PAGES > 0
     if (g_trace_syscalls && (pages >= 4096 || accounting_delta >= 4096 || accounting_delta <= -4096))
         printk("MEMORY_ACCOUNT: operation=protect tid=%d address=%#llx pages=%llu flags=%#x delta=%ld committed-after=%ld\n", current ? current->pid : 0,
@@ -905,9 +920,8 @@ void *mem_ptr(struct mem *mem, addr_t addr, int type) {
             (uint64_t)(guard_page - page) * PAGE_SIZE <= stack_limit;
         if (p < MEM_PAGES &&
                 (mem_pt(mem, p)->flags & (P_GROWSDOWN | P_WRITE)) == (P_GROWSDOWN | P_WRITE) &&
-                within_limit && mem_find_reservation(mem, page) == NULL &&
-                pt_map_nothing(mem, page, 1, (mem_pt(mem, p)->flags & P_RWX) | P_GROWSDOWN) >= 0)
-            mem_changed(mem);
+                within_limit && mem_find_reservation(mem, page) == NULL)
+            pt_map_nothing(mem, page, 1, (mem_pt(mem, p)->flags & P_RWX) | P_GROWSDOWN);
         write_wrunlock(&mem->lock);
         read_wrlock(&mem->lock);
 
@@ -942,10 +956,8 @@ check_reservation: ;
         entry = mem_pt(mem, page);
         // Never retain a reservation pointer across an unlocked interval.
         res = mem_find_reservation(mem, page);
-        if (entry == NULL && res != NULL && (res->flags & P_RWX)) {
-            if (pt_map_nothing(mem, page, 1, res->flags & ~P_GROWSDOWN) >= 0)
-                mem_changed(mem);
-        }
+        if (entry == NULL && res != NULL && (res->flags & P_RWX))
+            pt_map_nothing(mem, page, 1, res->flags & ~P_GROWSDOWN);
         write_wrunlock(&mem->lock);
         read_wrlock(&mem->lock);
         entry = mem_pt(mem, page);
@@ -1000,7 +1012,14 @@ have_entry:
                     struct fd *backing = entry->data->fd ? fd_retain(entry->data->fd) : NULL;
                     size_t file_offset = entry->data->file_offset + entry->offset - entry->data->mapping_offset;
                     const char *name = entry->data->name;
+                    // Only this thread uses the address space and it is filling
+                    // its TLB entry for exactly this page: nobody else can hold
+                    // the old backing, so no new generation (after a fork, each
+                    // first write to a page used to empty the whole TLB).
+                    mem->replacing_own_page = type == MEM_WRITE && tlb_filling_page == page &&
+                        atomic_load(&container_of(mem, struct mm, mem)->refcount) == 1;
                     failed = pt_map_accounted(mem, page, 1, copy, 0, flags, precharged, pool) < 0;
+                    mem->replacing_own_page = false;
                     if (!failed) {
                         struct data *replacement = mem_pt(mem, page)->data;
                         replacement->fd = backing;

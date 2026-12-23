@@ -2,6 +2,39 @@
 
 User-visible changes follow Added / Changed / Fixed / Known Issues.
 
+## [1.1.4] — 2026-12-23 (Build 920)
+
+### Added
+- KDE Plasma and GNOME run on Wayland by default: Plasma on Debian and Ubuntu 26.04 (Arch and Fedora already did), GNOME on Ubuntu 26.04, Ubuntu 24.04 and Zorin OS. X11 applications open inside the desktop through Xwayland, and text copies and pastes both ways with iOS. Where the desktop still has an X11 session, it starts by itself if Wayland cannot, and `echo x11 > ~/.config/linuxrunner/session-type` keeps it. Other desktops stay on X11 · Experimental, tested on a PC, not yet on an iPhone.
+- KDE Plasma on Ubuntu 26.04.
+- Budgie 10.10 on Ubuntu 26.04 as a Wayland session: this version has no X11 session any more.
+- Upgrade Ubuntu 24.04 LTS to 26.04 LTS in place: Distributions › Ubuntu › Upgrade. Everything is downloaded before anything changes, an interrupted upgrade continues where it stopped, and accounts, files and apps stay.
+- A way back from that upgrade: before installing, a complete copy of Ubuntu 24.04 is kept (on APFS it takes extra space only as the two systems differ). Go Back exchanges the two systems, also after a failed upgrade or when Linux no longer starts; the other one becomes the kept copy, so nothing is lost. The upgrade also refuses to start on a half-installed system, with too little storage or on battery below 50%, and checks at the end that every account is still there.
+
+### Changed
+- Interpreter (no JIT): programs need 13 to 21% fewer processor instructions for the same work. JIT: 28 to 50% fewer. Counted with real Linux programs in an emulator on a PC, not timed on an iPhone; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+- JIT: code is translated only after it has run 32 times. Short programs no longer pay for translating code they run once (Python start: a third of the translated code).
+- Starting programs takes about half the processor instructions it did without JIT, and a fifth with JIT (code already decoded for one program is reused by the next). System calls need 26 to 33% fewer. Counted in the same way.
+- Files: the database behind Linux file names and permissions no longer keeps a long log that every lookup has to search, also after a large installation or after iOS ended the app. An idle environment no longer wakes the processor 80 times a second to check it.
+- Vulkan and Vulkan compute (Venus): submitting work no longer goes through OpenGL. Every submission used to add an OpenGL fence, and waited when two were still open. Buffers are attached to a GPU context once instead of on every submission, for OpenGL too. Not yet measured on a GPU.
+- Software desktops are drawn from the display server's own memory instead of a VNC stream made in emulated code. In a PC test with the same Linux programs the display path used 9 times less Linux CPU time while a terminal scrolled, 2 times less while a window was dragged, showed 3 times as many pictures, and put a typed key on screen in 17 ms instead of 48. Works with and without JIT.
+- An open desktop no longer starts several helper programs a second just to wait (about 150 in 20 seconds before, 15 now).
+- Terminal: programs can hand over eight times more output before they have to wait, output is no longer compiled as JavaScript, and Ctrl-C is not held up by a backlog.
+- Ubuntu installs 26.04 LTS (26.04.1) instead of 24.04. Pop!_OS 24.04 and Zorin OS 18 stay on the Ubuntu 24.04 base they are built for. Existing environments are not changed.
+- Distributions: the button says Install, or Add Another for one you already have (also for the Alpine Linux that comes with the app). Home says "Desktop off" instead of "Stopped", which looked as if Linux had stopped. Storage lists the copy kept by the Ubuntu upgrade.
+- Simpler interface: one accent colour, neutral icons, no gradients or glows. Home joins the preview and Open Desktop in one card; Distributions is a compact list with experimental ones in their own section.
+- Faster installs: Debian packages download six at a time and system images in four parallel segments; fewer system calls while importing. The interface no longer redraws for every imported file or re-reads the environment list on each lookup.
+
+### Fixed
+- Programs that only know X11 opened behind GNOME on Ubuntu 26.04, not inside it.
+- Interpreter: SRI, SLI, USRA and SSRA left old data in the upper half of the register in their 64-bit forms, and FMAXNMP, FMINNMP, URECPE and URSQRTE on vectors ended the program. Found by comparing random instruction sequences with a reference ARM64 emulator.
+- Hard links lost their shared identity when an environment's database was rebuilt (after importing or copying one): the names pointed at different inode numbers.
+- Debian could not be installed after Debian 13.8 (HTTP 404): the mirror deletes package files that a point release replaces. The manifest is now 13.8, and files missing from the mirror come from Debian's snapshot archive, checked against the same signed SHA-256.
+- The engine builds on Linux hosts again.
+- A desktop session whose stop file belonged to another user could leave its display server running.
+
+Full notes: [docs/releases/v1.1.4.md](docs/releases/v1.1.4.md)
+
 ## [1.1.3] — 2026-11-29 (Build 915)
 
 ### Added

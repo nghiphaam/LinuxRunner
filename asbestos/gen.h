@@ -9,7 +9,17 @@
 #define GEN_INTERNAL_CONTINUE_MAX 6
 #define GEN_INTERNAL_CONTINUE_BUDGET_INSNS 2
 
+// Every instruction word a translation depends on, as runs of consecutive
+// addresses: what a stored copy of it must find unchanged (asbestos.c).
+struct gen_reads {
+    unsigned runs, words;
+    bool overflow;   // too many, or a read failed: the result is not reusable
+    struct { addr_t addr; unsigned count; } run[8];
+    uint32_t word[128];
+};
+
 struct gen_state {
+    struct gen_reads *reads;   // NULL: not recorded
     addr_t ip;
     addr_t orig_ip;
     unsigned long orig_ip_extra;

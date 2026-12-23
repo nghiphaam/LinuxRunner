@@ -11,12 +11,15 @@
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
 #include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#define VIRGL_RENDERER_UNSTABLE_APIS   // virgl_renderer_context_poll
 #include <virgl/virglrenderer.h>
 #include "graphics/virgl_backend.h"
 #include "graphics/virgl_caps.h"
@@ -64,6 +67,20 @@ static void on_context_fence(void *cookie, uint32_t ctx_id, uint32_t ring_idx, u
 #define VIRTGPU_CAPSET_VIRGL2 2
 #define VIRTGPU_CAPSET_VENUS 4
 static uint32_t capsets;
+// Venus contexts (0: free slot). Their commands run on the render server's own
+// threads and touch no OpenGL state, so work for them skips the OpenGL steps:
+// making the host context current, and a completion fence per submission (a
+// Metal command buffer for ANGLE, and a wait when two are still running). A
+// compute program that submits many small dispatches paid that every time. A
+// context that finds no free slot is only treated the slower way.
+static _Atomic uint32_t venus_contexts[64];
+static bool is_venus(uint32_t ctx) {
+    for (int i = 0; i < 64; i++) if (venus_contexts[i] == ctx) return true;
+    return false;
+}
+static void set_venus(uint32_t from, uint32_t to) {
+    for (int i = 0; i < 64; i++) { uint32_t want = from; if (atomic_compare_exchange_strong(&venus_contexts[i], &want, to)) return; }
+}
 static bool venus_requested(void) { const char *v = getenv("LINUXRUNNER_VENUS"); return v && v[0] == '1'; }
 static virgl_renderer_gl_context on_create_context(void *cookie, int scanout, struct virgl_renderer_gl_ctx_param *p) {
     (void) cookie; (void) scanout;
@@ -90,6 +107,7 @@ static pthread_mutex_t call_lock = PTHREAD_MUTEX_INITIALIZER, slot_lock = PTHREA
 static pthread_cond_t slot_cond = PTHREAD_COND_INITIALIZER;
 static void (*job)(void *);
 static void *job_arg;
+static bool job_gl;   // the job needs OpenGL's host context
 static bool job_done, ready, init_ok;
 // What the start found, for the app's Graphics settings: renderer or failure.
 static char status[192];
@@ -157,13 +175,13 @@ static void *gpu_main(void *unused) {
     pthread_cond_broadcast(&slot_cond);
     while (true) {
         while (!job) pthread_cond_wait(&slot_cond, &slot_lock);
-        void (*run)(void *) = job; void *arg = job_arg;
+        void (*run)(void *) = job; void *arg = job_arg; bool gl = job_gl;
         pthread_mutex_unlock(&slot_lock);
         // Context creation and global resource operations can change actual
         // GL bindings without going through virglrenderer's guest-context
         // cache. Start every embedder operation on its host context so later
         // submissions switch to the right guest context and retain its FBOs.
-        virgl_renderer_force_ctx_0();
+        if (gl) virgl_renderer_force_ctx_0();
         run(arg);
         pthread_mutex_lock(&slot_lock);
         job = NULL; job_done = true;
@@ -178,19 +196,23 @@ static void *gpu_main(void *unused) {
 // reaches Metal. lr_virgl_host_set_suspended() drains in-flight work first.
 static bool gpu_suspended;
 static pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
-static void dispatch_locked(void (*run)(void *), void *arg) {   // call_lock held
+static void dispatch_locked(void (*run)(void *), void *arg, bool gl) {   // call_lock held
     pthread_mutex_lock(&slot_lock);
-    job = run; job_arg = arg; job_done = false;
+    job = run; job_arg = arg; job_gl = gl; job_done = false;
     pthread_cond_broadcast(&slot_cond);
     while (!job_done) pthread_cond_wait(&slot_cond, &slot_lock);
     pthread_mutex_unlock(&slot_lock);
 }
-static void on_gpu(void (*run)(void *), void *arg) {
+static void on_gpu_for(void (*run)(void *), void *arg, bool gl) {
     pthread_mutex_lock(&call_lock);
     while (gpu_suspended) pthread_cond_wait(&resume_cond, &call_lock);
-    dispatch_locked(run, arg);
+    dispatch_locked(run, arg, gl);
     pthread_mutex_unlock(&call_lock);
 }
+static void on_gpu(void (*run)(void *), void *arg) { on_gpu_for(run, arg, true); }
+// Between two looks at a fence. Short GPU work is often done within a few
+// microseconds, a sleep takes 50 or more: give up the CPU a few times first.
+static void fence_nap(unsigned looks) { if (looks < 16) sched_yield(); else usleep(50); }
 // Completion of all GPU work issued so far (virgl fence on context 0).
 static int finish(void) {
     uint32_t fence = ++fence_issued;
@@ -202,7 +224,7 @@ static int finish(void) {
         fprintf(stderr, "VIRGL_HOST: completion fence creation failed: %d\n", error);
         return error;
     }
-    while (fence_done < fence) { virgl_renderer_poll(); if (fence_done < fence) usleep(50); }
+    for (unsigned looks = 0; fence_done < fence; looks++) { virgl_renderer_poll(); if (fence_done < fence) fence_nap(looks); }
     return 0;
 }
 
@@ -225,7 +247,7 @@ static int pipeline(void) {
         return error;
     }
     virgl_renderer_poll();
-    while (fence_issued - fence_done > LR_GPU_IN_FLIGHT) { usleep(50); virgl_renderer_poll(); }
+    for (unsigned looks = 0; fence_issued - fence_done > LR_GPU_IN_FLIGHT; looks++) { fence_nap(looks); virgl_renderer_poll(); }
     return 0;
 }
 
@@ -257,6 +279,7 @@ static int context_create(uint32_t ctx, const char *name) { struct op o = {.a = 
 static void do_context_destroy(void *p) {
     uint32_t ctx = ((struct op *) p)->a;
     virgl_renderer_context_destroy(ctx);
+    set_venus(ctx, 0);
     for (int i = 0; i < CONTEXT_FENCE_SLOTS; i++) if (context_fences[i].ctx == ctx) context_fences[i].ctx = 0;
 }
 static void context_destroy(uint32_t ctx) { struct op o = {.a = ctx}; on_gpu(do_context_destroy, &o); }
@@ -304,7 +327,8 @@ static void context_attach(uint32_t ctx, uint32_t handle) { struct op o = {.a = 
 static void do_submit(void *p) {
     struct op *o = p;
     o->result = virgl_renderer_submit_cmd((void *) o->data, (int) o->a, (int) o->b);
-    int completion_error = pipeline();
+    // Venus reports completion through its own rings and context fences.
+    int completion_error = is_venus(o->a) ? 0 : pipeline();
     if (!o->result) o->result = completion_error;
     if (getenv("LR_VIRGL_TRACE")) {
         static unsigned submits;
@@ -318,7 +342,7 @@ static void do_submit(void *p) {
     }
 }
 static int submit(uint32_t ctx, const void *commands, uint32_t dwords) {
-    struct op o = {.a = ctx, .b = dwords, .data = commands}; on_gpu(do_submit, &o); return o.result;
+    struct op o = {.a = ctx, .b = dwords, .data = commands}; on_gpu_for(do_submit, &o, !is_venus(ctx)); return o.result;
 }
 static void do_transfer(void *p) {
     struct op *o = p;
@@ -351,7 +375,9 @@ static void do_context_capset(void *p) {
 }
 static int context_create_capset(uint32_t ctx, uint32_t capset, const char *name) {
     if (!(capsets & 1u << capset)) return -1;
-    struct op o = {.a = ctx, .b = capset, .name = name}; on_gpu(do_context_capset, &o); return o.result;
+    struct op o = {.a = ctx, .b = capset, .name = name}; on_gpu(do_context_capset, &o);
+    if (!o.result && capset == VIRTGPU_CAPSET_VENUS) set_venus(0, ctx);
+    return o.result;
 }
 struct blob_op { int result; uint32_t ctx, handle, blob_mem, blob_flags, dwords; uint64_t blob_id, size; const void *commands; int fd; };
 static void do_blob(void *p) {
@@ -404,18 +430,18 @@ static void do_context_fence(void *p) {
     if (slot < 0) { slot = free_slot; context_fences[slot].ring = o->b; context_fences[slot].done = 0; context_fences[slot].ctx = o->a; }
     o->offset = ++context_fence_issued; o->c = (uint32_t) slot;
     o->result = virgl_renderer_context_create_fence(o->a, 0, o->b, o->offset);
-    virgl_renderer_poll();
+    virgl_renderer_context_poll(o->a);
 }
-static void do_poll(void *p) { (void) p; virgl_renderer_poll(); }
+static void do_poll(void *p) { virgl_renderer_context_poll(((struct op *) p)->a); }   // this context only: no OpenGL
 static int context_fence_wait(uint32_t ctx, uint32_t ring) {
-    struct op o = {.a = ctx, .b = ring}; on_gpu(do_context_fence, &o);
+    struct op o = {.a = ctx, .b = ring}; on_gpu_for(do_context_fence, &o, !is_venus(ctx));
     if (o.result) { fprintf(stderr, "VIRGL_HOST: context fence creation failed: ctx %u ring %u -> %d\n", ctx, ring, o.result); return o.result; }
     for (unsigned spins = 0; context_fences[o.c].done < o.offset; spins++) {
         if (spins > 600000) {   // ~30 s: report a hung ring instead of blocking the guest forever
             fprintf(stderr, "VIRGL_HOST: context fence %llu on ctx %u ring %u timed out\n", (unsigned long long) o.offset, ctx, ring);
             return -1;
         }
-        usleep(50); on_gpu(do_poll, NULL);
+        fence_nap(spins); on_gpu_for(do_poll, &o, !is_venus(ctx));
     }
     return 0;
 }
@@ -435,7 +461,7 @@ static void lr_virgl_host_set_suspended(bool suspended) {
     if (!host_started) return;
     pthread_mutex_lock(&call_lock);
     if (suspended && !gpu_suspended) {
-        dispatch_locked(do_drain, NULL);
+        dispatch_locked(do_drain, NULL, true);
         gpu_suspended = true;
     } else if (!suspended && gpu_suspended) {
         gpu_suspended = false;

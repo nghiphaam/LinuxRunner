@@ -81,3 +81,72 @@ The microbenchmark source is retained at [interp_bench.c](../tests/linuxrunner/b
 NEON and string microbenchmarks show interpreter improvements of about 1.26× and 1.32×. The JIT benefits some compute-heavy workloads, while translation overhead makes several short workloads slower: Python startup is 198 ms versus 171 ms for Build 899, and the short SHA-256 macro is 23 ms versus 15 ms. Not every workload improves.
 
 Macro timings varied by up to approximately 47% on the busy host; differences below about 10% are not significant in this run. These results are not device benchmarks, universal speedups, battery measurements or network benchmarks. The phone result above is a separate maintainer report. No optional-JIT device benchmark is available in the reviewed evidence.
+
+## Interpreter and JIT instruction counts (1.1.4)
+
+How many host ARM64 instructions the busiest engine thread executes for the same work, before and after this release's engine changes. **Method:** the engine built for ARM64 Linux, run under QEMU 8.2 with an instruction-counting plugin, on an Ubuntu 26.04 ARM64 file system; one run each; outputs identical. Microbenchmarks are per iteration, programs in millions.
+
+This is **not** a time measurement and not an iPhone result. Instructions differ in cost, and memory-bound work gains less than its count suggests. Repeated runs of the same engine differed by up to about 10% for Python start, `sort` and `perl`, and by under 1% for the others.
+
+| Workload | Interpreter before | after | | JIT before | after | |
+| --- | --- | --- | --- | --- | --- | --- |
+| Integer arithmetic | 147 | 131 | −11% | 16 | 16 | −0% |
+| Sequential memory | 3,808,973 | 3,088,754 | −19% | 2,504,587 | 1,454,728 | −42% |
+| Function calls | 387 | 342 | −12% | 177 | 133 | −25% |
+| Indirect calls | 288 | 183 | −36% | 96 | 74 | −23% |
+| Floating point | 168 | 155 | −7% | 32 | 27 | −15% |
+| Vector (NEON) | 345,830 | 183,490 | −47% | 75,668 | 40,833 | −46% |
+| memcpy/strlen | 452,751 | 393,752 | −13% | 207,903 | 129,704 | −38% |
+| String search | 5,444 | 4,667 | −14% | 1,985 | 1,361 | −31% |
+| Atomics | 741 | 652 | −12% | 435 | 287 | −34% |
+| Mutex | 1,903 | 1,607 | −16% | 1,297 | 633 | −51% |
+| System call | 5,646 | 3,793 | −33% | 3,526 | 2,602 | −26% |
+| `python_start` | 1,952 | 1,689 | −13% | 1,700 | 1,101 | −35% |
+| `python_compute` | 2,589 | 2,129 | −18% | 2,083 | 1,209 | −42% |
+| `python_json` | 11,329 | 9,355 | −17% | 7,354 | 4,414 | −40% |
+| `sh_loop` | 5,978 | 4,717 | −21% | 3,326 | 1,921 | −42% |
+| `sha256` | 1,086 | 932 | −14% | 631 | 387 | −39% |
+| `gzip` | 919 | 786 | −14% | 501 | 281 | −44% |
+| `xz` | 1,155 | 965 | −16% | 608 | 361 | −41% |
+| `sort` | 281 | 232 | −18% | 263 | 171 | −35% |
+| `perl_regex` | 690 | 588 | −15% | 525 | 377 | −28% |
+| `gcc` | 2,054 | 1,684 | −18% | 1,972 | 982 | −50% |
+
+Starting programs, counted over all engine threads (million instructions; every engine started from the same copy of the environment, the cost of starting Linux itself subtracted):
+
+| Workload | Interpreter before | after | | JIT before | after | |
+| --- | --- | --- | --- | --- | --- | --- |
+| One start of `/bin/true` from a shell | 15.3 | 7.1 | −54% | 33.5 | 7.3 | −78% |
+| Eight pipelines of five programs | 3,249 | 2,058 | −37% | 5,856 | 1,889 | −68% |
+| `find`, `ls -lR`, `grep -r`, `tar` over `/usr/share` | 3,295 | 2,767 | −16% | 2,706 | 1,724 | −36% |
+
+What changed:
+
+- **Starting programs:** every process used to decode its own copy of the same shell, loader and C library code. Code that is decoded a second time anywhere is now kept (up to 8 MB, `ISH_TEMPLATE_KB=n`, 0: off; dropped under memory pressure) and copied, after comparing it with the instructions the new process really has at that address. When a process ends, its translated code is freed as a whole.
+- **System calls:** three locks fewer per call when no signal is waiting and no old code has to be freed.
+- **File names and attributes:** the environment's database is written back when it was idle for two seconds and when it is opened. Every lookup had to search a log that could grow to 64 MB. With a 10 MB log, starting Linux went from 138 to 51 million instructions.
+- **Memory access:** the lookup that turns a guest address into a host address is 14 instructions instead of 19 in the interpreter and 15 instead of 20 in the JIT, where a second access near the first through the same register needs 5. An entry records which state of the address space it belongs to, so mapping memory no longer empties the whole table.
+- **Interpreter:** guest registers come first in the CPU state, which removes an address calculation from almost every operation; operands are loaded with fewer instructions; indirect branches stay in the engine's fast path in JIT-capable builds too; vector shifts and table lookups use vector instructions instead of C loops.
+- **JIT:** blocks are translated after 32 runs (`ISH_JIT_TIER=n`, 0: at once); vector registers stay in host registers within a block; registers are no longer saved before every memory access; flags nobody reads are not saved; a memory access may follow other work in a block without ending the translation.
+
+## Vulkan submissions (1.1.4)
+
+A Vulkan submission from Linux reaches the host through the thread that also runs OpenGL. It used to switch to OpenGL's host context, create an OpenGL fence and wait if two were still running. It now does none of that. Checked with a stand-in for the renderer that counts these calls (2000 of each before, 0 after, for 2000 submissions); **the effect on a real GPU has not been measured**. It matters most to compute programs that submit many small jobs, and not at all to one long job.
+
+## Software desktop display path (1.1.4)
+
+The app reads the picture from Xvfb's shared memory screen (`Xvfb -shmem`, `SharedScreen.h`) instead of decoding x11vnc's stream. x11vnc stays for input, cursor shape and clipboard and captures once a second while the app shows the picture itself.
+
+**Method:** native x86-64 Ubuntu 26.04 with the app's own `session.sh`, 1024×768, Xfce, two CPU cores, one run each. "Linux CPU" is Xvfb plus x11vnc, which the iPhone emulates; "viewer" is native code (a C program with the app's decoder and reader). These are PC measurements, not iPhone ones: absolute times differ, the ratio of Linux work is what carries over.
+
+| Workload | Linux CPU before | after | Pictures before | after | Viewer before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle, 10 s | 220 ms | 70 ms | 6 | 1 | 7 ms | 84 ms |
+| Terminal scrolling, 14 s | 1820 ms | 190 ms | 231 | 154 | 60 ms | 279 ms |
+| Dragging a window, 12 s | 630 ms | 290 ms | 38 | 129 | 17 ms | 190 ms |
+
+Key press to changed picture (`xterm`, 25 keys each, no iOS presentation): 48 ms mean before and 17 ms after at 8 keys a second; 64 ms and 23 ms with 0.7 s pauses.
+
+Comparing one 1024×768 frame takes the viewer about 0.4 ms. It looks 60 times a second while something changes and 15 times a second otherwise.
+
+Processes started by an open, idle desktop: about 150 in 20 s before, 15 after (`session-wait.c`).

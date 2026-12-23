@@ -1184,6 +1184,18 @@ int_t sys_shmget(int_t key, size_t size, int_t shmflg) {
     return id;
 }
 
+// The app's viewer reads a guest display server's screen (Xvfb -shmem) in
+// process. The duplicate keeps the backing alive after IPC_RMID, and guests can
+// neither shrink nor replace it, so a read-only mapping of it cannot fault.
+int ipc_shm_open_backing(int shmid, size_t *size) {
+    lock(&shm_lock);
+    struct shm_segment *seg = shm_find_id(shmid);
+    int fd = seg != NULL ? fcntl(seg->fd, F_DUPFD_CLOEXEC, 0) : -1;
+    if (fd >= 0) *size = seg->size;
+    unlock(&shm_lock);
+    return fd;
+}
+
 int_t sys_shmctl(int_t shmid, int_t cmd, addr_t buf_addr) {
     STRACE("shmctl(%d, %d, %#llx)", shmid, cmd, (unsigned long long) buf_addr);
     // Copy before locking: a guest fault must leave the object unchanged.

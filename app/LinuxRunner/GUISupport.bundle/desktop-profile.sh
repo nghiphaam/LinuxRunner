@@ -48,14 +48,34 @@ lr_fetch() { # url output
 mark_mode() { mkdir -p /var/lib/linuxrunner && touch "/var/lib/linuxrunner/mode-$1"; }
 # Latest release tag of a GitHub project (no API token; 60 requests an hour).
 lr_latest_github() { have python3 || return 1; python3 -c 'import json,sys,urllib.request as u;print(json.load(u.urlopen(u.Request("https://api.github.com/repos/"+sys.argv[1]+"/releases/latest",headers={"User-Agent":"LinuxRunner"}),timeout=30))["tag_name"])' "$1" 2>/dev/null; }
-gnome_packages_present() {
-    for package in gnome-shell gnome-session ubuntu-session gnome-shell-extension-ubuntu-dock ubuntu-settings ubuntu-wallpapers yaru-theme-gnome-shell yaru-theme-gtk yaru-theme-icon nautilus gnome-terminal dbus-x11; do
+packages_present() {
+    for package in "$@"; do
         [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ] || return 1
     done
 }
+# Ubuntu GNOME: GNOME 49 and later also need Mutter's viewer, PipeWire and
+# Xwayland (gnome-wayland.sh), and ship Ubuntu's extensions as one package.
+gnome_packages() {
+    echo gnome-shell gnome-session ubuntu-session ubuntu-settings ubuntu-wallpapers yaru-theme-gnome-shell yaru-theme-gtk yaru-theme-icon nautilus gnome-terminal dbus-x11
+    if lr_wayland_desktop gnome-devkit; then echo gnome-shell-ubuntu-extensions mutter-dev-bin pipewire wireplumber xwayland libglib2.0-bin
+    else echo gnome-shell-extension-ubuntu-dock; fi
+}
+build_window_fit() {
+    if [ ! -x window-fit ] || [ window-fit.c -nt window-fit ]; then
+        gcc window-fit.c -O2 -Wall -lX11 -o window-fit.new && chmod 755 window-fit.new && mv window-fit.new window-fit || support_fail PROFILE window-fit
+    fi
+}
+. ./wayland-native.sh
 helper_key() { { cat support-version; sha256sum "$@"; } | sha256sum | awk '{print $1}'; }
 
+# An Ubuntu GNOME that became a Wayland session through an upgrade lacks what
+# its nested display needs until this repairs it.
+gnome_display_missing() {
+    [ "$distro_id" = ubuntu ] && have gnome-shell && lr_wayland_desktop gnome-devkit || return 1
+    [ ! -x window-fit ] || [ ! -x /usr/libexec/mutter-devkit ] || ! have wireplumber || ! have pipewire
+}
 gui_missing() {
+    if gnome_display_missing; then return 0; fi
     # Fedora's minimal image/DejaVu outline fonts do not provide xterm's core
     # fixed font. Check the real file so existing profiles repair this too.
     if [ "$distro" = fedora ] && [ ! -r /usr/share/X11/fonts/misc/6x13.pcf.gz ]; then return 0; fi
@@ -128,7 +148,8 @@ check() {
       [ -z "$optional" ] || echo "optional-missing=$optional"
       echo "distribution=${distro:-unknown}"
       case "$distro" in arch|archarm|manjaro-arm|manjaro) echo desktop-components=openbox,lxqt-panel,pcmanfm-qt;; fedora) echo desktop-components=openbox,lxpanel,pcmanfm;; esac
-      if have startplasma-x11 && have kwin_x11 && have plasmashell; then echo plasma=installed
+      if lr_wayland_desktop plasma && have plasmashell && { [ "$distro" = debian ] || have kwin_x11; }; then echo plasma=installed; echo plasma-backend=wayland
+      elif have startplasma-x11 && have kwin_x11 && have plasmashell; then echo plasma=installed
       elif { [ "$distro" = arch ] || [ "$distro" = archarm ] || [ "$distro" = fedora ]; } && have kwin_wayland && have plasmashell && [ -x ./lr-plasma-bridge ]; then echo plasma=installed; echo plasma-backend=wayland
       else echo plasma=missing; fi
       if { have startlxqt || have lxqt-session; } && have lxqt-panel && have pcmanfm-qt; then echo lxqt=installed; else echo lxqt=missing; fi
@@ -403,6 +424,10 @@ repair() {
             gpu_try=$((gpu_try + 1)); echo 'PROFILE: GPU display server download failed; retrying once'; sleep 5
         done
     fi
+    if gnome_display_missing; then
+        install_packages "GNOME display" $(gnome_packages) -- -- -- || support_fail PROFILE gnome-packages
+        build_window_fit
+    fi
     if gui_missing || gui_helpers_stale; then build_gui_helpers || support_fail PROFILE gui-helpers; fi
     # File managers recognise launchers and file types through the shared MIME
     # database. A package hook that failed (seen once in an interrupted Arch
@@ -453,6 +478,8 @@ repair() {
 case "$mode" in
     check) check;;
     repair) repair "${2:-}";;
+    ubuntu-upgrade) . ./upgrade-ubuntu.sh; up_run;;
+    ubuntu-upgrade-prepare) . ./upgrade-ubuntu.sh; up_run prepare;;
     accounts)
         # Account tools only (and sudo when asked): native account setup.
         [ "$(id -u)" = 0 ] || support_fail PROFILE root-required
@@ -467,10 +494,13 @@ case "$mode" in
         if [ "${2:-}" = sudo ]; then sudo -V > /dev/null 2>&1 || { echo 'PROFILE_FAILURE: category=ACCOUNT_TOOL_BROKEN stage=verify detail=sudo -V failed'; support_fail PROFILE sudo-broken; }; fi
         echo 'PROFILE: accounts=PASS';;
     plasma)
-        # Debian retains its X11 path; current Arch/Fedora use managed KWin
-        # Wayland bridge. The regular desktop stays installed as a fallback.
+        # Debian and Ubuntu: Plasma's Wayland session inside the session's X
+        # server (plasma-wayland.sh), with the X11 session as its fallback.
+        # Current Arch/Fedora use managed KWin Wayland bridge. The regular desktop stays installed as a fallback.
         case "$distro" in
-            debian) ;;
+            debian)
+                # Ubuntu 24.04 has Plasma 5, which is not tested here.
+                if [ "$distro_id" = ubuntu ] && ! dpkg --compare-versions "$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')" ge 26.04; then support_fail PROFILE plasma-needs-ubuntu-26.04; fi;;
             arch|archarm|manjaro-arm|manjaro|fedora)
                 if have startplasma-x11 && have kwin_x11 && have plasmashell; then
                     repair "${2:-}"; echo 'PROFILE: plasma-packages=present session=not-tested'; exit 0
@@ -492,10 +522,13 @@ case "$mode" in
             *) support_fail PROFILE plasma-distribution-unsupported;;
         esac
         repair "${2:-}"
-        if ! { have startplasma-x11 && have kwin_x11 && have plasmashell; }; then
-            install_packages "KDE Plasma (experimental, about 550 packages)" plasma-desktop plasma-workspace kwin-x11 konsole dolphin breeze breeze-icon-theme dbus-x11 || support_fail PROFILE plasma-packages
+        # Ubuntu packages the X11 session separately.
+        plasma_x11=kwin-x11; [ "$distro_id" != ubuntu ] || plasma_x11='kwin-x11 plasma-session-x11'
+        if ! { lr_wayland_desktop plasma && have plasmashell && have konsole && have dolphin && have systemsettings && have startplasma-x11 && have kwin_x11; }; then
+            # shellcheck disable=SC2086
+            install_packages "KDE Plasma (experimental, about 550 packages)" plasma-desktop plasma-workspace kwin-wayland xwayland $plasma_x11 konsole dolphin systemsettings breeze breeze-icon-theme dbus-x11 || support_fail PROFILE plasma-packages
         fi
-        have startplasma-x11 && have kwin_x11 && have plasmashell || support_fail PROFILE plasma-missing
+        lr_wayland_desktop plasma && have plasmashell || support_fail PROFILE plasma-missing
         echo 'PROFILE: plasma=PASS';;
     lxqt)
         # LXQt 2.x X11 session from the distribution's own packages, on top of
@@ -589,10 +622,11 @@ PYSCALE
             echo 'PROFILE: gnome-packages=present flavor=zorin session=not-tested'
             exit 0
         fi
-        if ! gnome_packages_present; then
-            install_packages "Ubuntu GNOME" gnome-shell gnome-session ubuntu-session gnome-shell-extension-ubuntu-dock ubuntu-settings ubuntu-wallpapers yaru-theme-gnome-shell yaru-theme-gtk yaru-theme-icon nautilus gnome-terminal dbus-x11 -- -- -- || support_fail PROFILE gnome-packages
-        fi
-        gnome_packages_present && have gnome-shell && have gnome-session && [ -x /usr/lib/systemd/systemd-logind ] && [ -f /usr/share/gnome-shell/modes/ubuntu.json ] && [ -d /usr/share/gnome-shell/extensions/ubuntu-dock@ubuntu.com ] || support_fail PROFILE gnome-missing
+        # shellcheck disable=SC2046
+        packages_present $(gnome_packages) || install_packages "Ubuntu GNOME" $(gnome_packages) -- -- -- || support_fail PROFILE gnome-packages
+        ! lr_wayland_desktop gnome-devkit || build_window_fit
+        # shellcheck disable=SC2046
+        packages_present $(gnome_packages) && have gnome-shell && have gnome-session && [ -x /usr/lib/systemd/systemd-logind ] && [ -f /usr/share/gnome-shell/modes/ubuntu.json ] && [ -d /usr/share/gnome-shell/extensions/ubuntu-dock@ubuntu.com ] || support_fail PROFILE gnome-missing
         echo 'PROFILE: gnome-packages=present session=not-tested';;
     mate)
         # MATE from the distribution's own packages (core session, no extras).
@@ -652,9 +686,7 @@ PYSCALE
         fi
         have cosmic-session && have cosmic-comp && have cosmic-panel || support_fail PROFILE cosmic-missing
         # window-fit keeps cosmic-comp's nested output at the screen size.
-        if [ ! -x window-fit ] || [ window-fit.c -nt window-fit ]; then
-            gcc window-fit.c -O2 -Wall -lX11 -o window-fit.new && chmod 755 window-fit.new && mv window-fit.new window-fit || support_fail PROFILE window-fit
-        fi
+        build_window_fit
         echo 'PROFILE: cosmic=PASS';;
     budgie)
         # Budgie; not packaged by Alpine.
@@ -665,6 +697,9 @@ PYSCALE
                 -- \
                 -- budgie gnome-terminal \
                 -- budgie-desktop gnome-terminal || support_fail PROFILE budgie-packages
+        fi
+        if lr_wayland_desktop budgie && ! packages_present labwc wlr-randr xwayland; then
+            install_packages "Budgie display components" labwc wlr-randr xwayland -- -- -- || support_fail PROFILE budgie-display-packages
         fi
         have budgie-desktop && have budgie-panel || support_fail PROFILE budgie-missing
         echo 'PROFILE: budgie=PASS';;

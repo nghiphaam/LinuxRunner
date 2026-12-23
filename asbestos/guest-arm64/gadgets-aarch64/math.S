@@ -17,13 +17,11 @@
 // Load a guest register into _tmp (x0)
 // Code stream: [gadget addr][reg_index]
 .gadget load_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr _tmp, [x9, x8, lsl #3]
+    ldr _tmp, [_cpu, x8, lsl #3]
     gret
 1:  mov _tmp, #0            // XZR
     gret
@@ -33,10 +31,9 @@
 .gadget store_reg
     ldr x8, [_pc]
     and x8, x8, #0x1f
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f                 // XZR - discard
-    str _tmp, [x9, x8, lsl #3]
+    str _tmp, [_cpu, x8, lsl #3]
 1:  add _pc, _pc, #8
     gret
 
@@ -63,8 +60,7 @@
 
 // MOVZ - Move wide with zeros
 .gadget movz
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #2    // hw
@@ -81,16 +77,14 @@
 1:  and x11, x11, #0xffffffff
 2:
     // Store to register
-    add x13, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 3f
-    str x11, [x13, x9, lsl #3]
+    str x11, [_cpu, x9, lsl #3]
 3:  gret
 
 // MOVK - Move wide with keep
 .gadget movk
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #2    // hw
@@ -98,10 +92,9 @@
     ubfx x12, x8, #32, #1   // sf
 
     // Load current value
-    add x13, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 3f
-    ldr x14, [x13, x9, lsl #3]
+    ldr x14, [_cpu, x9, lsl #3]
 
     // For 32-bit operations, only keep lower 32 bits of current value
     cbz x12, 1f
@@ -126,13 +119,12 @@
 5:
 
     // Store back
-    str x14, [x13, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 3:  gret
 
 // MOVN - Move wide with NOT
 .gadget movn
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #2    // hw
@@ -147,10 +139,9 @@
     b 2f
 1:  and x11, x11, #0xffffffff
 2:
-    add x13, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 3f
-    str x11, [x13, x9, lsl #3]
+    str x11, [_cpu, x9, lsl #3]
 3:  gret
 
 /*
@@ -159,14 +150,12 @@
  * Target is a 48-bit guest address packed in bits 8-55.
  */
 .gadget adr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f          // rd
     ubfx x10, x8, #8, #48      // target (48-bit)
-    add x11, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    str x10, [x11, x9, lsl #3]
+    str x10, [_cpu, x9, lsl #3]
     gret
 1:  gret
 
@@ -175,8 +164,7 @@
  * Code stream: [gadget addr][rd | rn<<8 | imm12<<16 | sf<<28 | S<<29]
  */
 .gadget add_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -190,10 +178,9 @@
     lsl x11, x11, #12
 0:
     // Load Rn (or SP if rn == 31)
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  ldr x15, [_cpu, #CPU_sp]
 2:
@@ -225,7 +212,7 @@ add_imm_no_flags:
 add_imm_store_result:
     cmp x9, #31
     b.eq 5f
-    str x16, [x14, x9, lsl #3]
+    str x16, [_cpu, x9, lsl #3]
     gret
 5:  // rd == 31 (XZR or SP)
     cbz x13, 7f             // If not setting flags, write to SP
@@ -236,8 +223,7 @@ add_imm_store_result:
     gret
 
 .gadget sub_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -250,10 +236,9 @@ add_imm_store_result:
     cbz x17, 0f
     lsl x11, x11, #12
 0:
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  ldr x15, [_cpu, #CPU_sp]
 2:
@@ -285,7 +270,7 @@ sub_imm_no_flags:
 sub_imm_store_result:
     cmp x9, #31
     b.eq 5f
-    str x16, [x14, x9, lsl #3]
+    str x16, [_cpu, x9, lsl #3]
     gret
 5:  // rd == 31 (XZR or SP)
     cbz x13, 7f             // If not setting flags, write to SP
@@ -302,8 +287,7 @@ sub_imm_store_result:
 // ADD (register, with optional shift)
 // Code stream: [gadget addr][rd | rn<<8 | rm<<16 | sf<<24 | S<<25 | shift_type<<26 | imm6<<32]
 .gadget add_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -314,19 +298,18 @@ sub_imm_store_result:
     lsr x3, x8, #32        // imm6 (shift amount)
     and x3, x3, #0x3f
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (XZR if rn == 31)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -372,7 +355,7 @@ add_shift_asr32:
     // Store
     cmp x9, #31
     b.eq 8f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
     gret
 8:  // rd == 31 (SP)
     cbz x12, 9f
@@ -386,8 +369,7 @@ add_shift_asr32:
 // SUB (register, with optional shift)
 // Code stream: [gadget addr][rd | rn<<8 | rm<<16 | sf<<24 | S<<25 | shift_type<<26 | imm6<<32]
 .gadget sub_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -398,19 +380,18 @@ add_shift_asr32:
     lsr x3, x8, #32        // imm6 (shift amount)
     and x3, x3, #0x3f
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (XZR if rn == 31)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -456,7 +437,7 @@ sub_shift_asr32:
     // Store
     cmp x9, #31
     b.eq 8f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
     gret
 8:  // rd == 31 (SP)
     cbz x12, 9f
@@ -473,8 +454,7 @@ sub_shift_asr32:
  * Used for: ADDS, CMN (when rd=XZR)
  */
 .gadget adds_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -484,20 +464,19 @@ sub_shift_asr32:
     lsr x3, x8, #32
     and x3, x3, #0x3f     // imm6
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (XZR if rn == 31, NOT SP - ADDS uses zero register)
     // Note: For ADDS/SUBS with S flag set, x31 is XZR, not SP
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0             // XZR for ADDS (not SP)
 2:
     // Load Rm (XZR if rm == 31)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -550,7 +529,7 @@ adds_store_flags:
     // Store result
     cmp x9, #31
     b.eq 6f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 6:  gret
 
 /*
@@ -559,8 +538,7 @@ adds_store_flags:
  * Used for: SUBS, CMP (when rd=XZR)
  */
 .gadget subs_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -570,20 +548,19 @@ adds_store_flags:
     lsr x3, x8, #32
     and x3, x3, #0x3f     // imm6
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (XZR if rn == 31, NOT SP - SUBS uses zero register)
     // Note: For SUBS/ADDS with S flag set, x31 is XZR, not SP
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0             // XZR for SUBS (not SP)
 2:
     // Load Rm (XZR if rm == 31)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -635,7 +612,7 @@ subs_store_flags:
     // Store result
     cmp x9, #31
     b.eq 6f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 6:  gret
 
 /*
@@ -644,8 +621,7 @@ subs_store_flags:
  * Used for: ADC, ADCS
  */
 .gadget adc_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -653,19 +629,18 @@ subs_store_flags:
     ubfx x12, x8, #24, #1   // sf
     ubfx x13, x8, #25, #1   // S (update flags)
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -696,7 +671,7 @@ adc_store_flags:
 adc_store:
     cmp x9, #31
     b.eq adc_done
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 adc_done:
     gret
 
@@ -706,8 +681,7 @@ adc_done:
  * Used for: SBC, SBCS
  */
 .gadget sbc_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -715,19 +689,18 @@ adc_done:
     ubfx x12, x8, #24, #1   // sf
     ubfx x13, x8, #25, #1   // S (update flags)
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -758,7 +731,7 @@ sbc_store_flags:
 sbc_store:
     cmp x9, #31
     b.eq sbc_done
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 sbc_done:
     gret
 
@@ -767,8 +740,7 @@ sbc_done:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | sf<<24 | S<<25]
  */
 .gadget and_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -777,19 +749,18 @@ sbc_done:
     ubfx x13, x8, #25, #1   // S (set flags)
     ubfx x19, x8, #26, #1   // N (invert rm for BIC)
 
-    add x14, _cpu, #CPU_x0
 
     // Load rn (or 0 if rn==31)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load rm (or 0 if rm==31)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -822,7 +793,7 @@ and_reg_no_flags:
 and_reg_store_result:
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 // AND/ANDS (shifted register)
@@ -841,19 +812,18 @@ and_reg_store_result:
     ubfx x19, x8, #26, #1    // N (invert rm for BIC)
     ubfx x21, x8, #27, #2    // shift_type
 
-    add x14, _cpu, #CPU_x0
 
     // Load rn (or 0 if rn==31)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load rm (or 0 if rm==31)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -927,7 +897,7 @@ and_shifted_no_flags32:
 and_shifted_store:
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 // ORR (shifted register)
@@ -945,19 +915,18 @@ and_shifted_store:
     ubfx x19, x8, #26, #1    // N
     ubfx x21, x8, #27, #2    // shift_type
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (or 0 if XZR)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm (or 0 if XZR)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -1018,7 +987,7 @@ orr_shifted_store:
     // Store result (unless rd is XZR)
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 // EOR (shifted register)
@@ -1036,19 +1005,18 @@ orr_shifted_store:
     ubfx x19, x8, #26, #1    // N (invert rm for EON)
     ubfx x21, x8, #27, #2    // shift_type
 
-    add x14, _cpu, #CPU_x0
 
     // Load rn (or 0 if rn==31)
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load rm (or 0 if rm==31)
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -1108,13 +1076,12 @@ eor_shifted_no_invert32:
 eor_shifted_store:
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 // Legacy unshifted ORR
 .gadget orr_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -1122,17 +1089,16 @@ eor_shifted_store:
     ubfx x12, x8, #24, #1
     ubfx x19, x8, #26, #1   // N (invert rm for ORN)
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -1148,38 +1114,33 @@ orr_reg_no_invert:
 6:
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 // MOV Xd, Xm (64-bit) — fast path for ORR Xd, XZR, Xm
 // gen.c guarantees rd!=31 and rm!=31, so no SP/XZR checks needed
 // Code stream: [gadget addr][rd | rm<<16]
 .gadget mov_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f          // rd
     ubfx x11, x8, #16, #5     // rm
-    add x14, _cpu, #CPU_x0
-    ldr x16, [x14, x11, lsl #3]
-    str x16, [x14, x9, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
+    str x16, [_cpu, x9, lsl #3]
     gret
 
 // MOV Wd, Wm (32-bit) — fast path for ORR Wd, WZR, Wm
 // Code stream: [gadget addr][rd | rm<<16]
 .gadget mov_reg32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f          // rd
     ubfx x11, x8, #16, #5     // rm
-    add x14, _cpu, #CPU_x0
-    ldr x16, [x14, x11, lsl #3]  // load full 64-bit reg
+    ldr x16, [_cpu, x11, lsl #3]  // load full 64-bit reg
     and x16, x16, #0xffffffff    // zero-extend 32→64
-    str x16, [x14, x9, lsl #3]
+    str x16, [_cpu, x9, lsl #3]
     gret
 
 .gadget eor_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -1187,17 +1148,16 @@ orr_reg_no_invert:
     ubfx x12, x8, #24, #1
     ubfx x19, x8, #26, #1   // N (invert rm for EON)
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -1213,7 +1173,7 @@ eor_reg_no_invert:
 6:
     cmp x9, #31
     b.eq 7f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 7:  gret
 
 /*
@@ -1227,21 +1187,17 @@ eor_reg_no_invert:
  *   V = 0
  */
 .gadget and_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-    ldr x9, [_pc]           // imm64
-    add _pc, _pc, #8
+    ldp x8, x9, [_pc], #16           // imm64
 
     and x10, x8, #0x1f      // rd
     ubfx x11, x8, #8, #5    // rn
     ubfx x12, x8, #16, #1   // sf
     ubfx x13, x8, #17, #1   // S (set flags?)
 
-    add x14, _cpu, #CPU_x0
 
     cmp x11, #31
     b.eq 1f
-    ldr x15, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x11, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
@@ -1275,7 +1231,7 @@ and_imm_store_result:
     // Store result
     cmp x10, #31
     b.eq 4f
-    str x17, [x14, x10, lsl #3]
+    str x17, [_cpu, x10, lsl #3]
     gret
 4:  // rd=31: For AND/ANDS, rd=31 has different meanings:
     // ANDS (S=1) with rd=31 → discard result (TST instruction), rd=31 means XZR
@@ -1287,20 +1243,16 @@ and_imm_store_result:
 5:  gret
 
 .gadget orr_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-    ldr x9, [_pc]
-    add _pc, _pc, #8
+    ldp x8, x9, [_pc], #16
 
     and x10, x8, #0x1f
     ubfx x11, x8, #8, #5
     ubfx x12, x8, #16, #1
 
-    add x14, _cpu, #CPU_x0
 
     cmp x11, #31
     b.eq 1f
-    ldr x15, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x11, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
@@ -1312,7 +1264,7 @@ and_imm_store_result:
 4:
     cmp x10, #31
     b.eq 6f
-    str x17, [x14, x10, lsl #3]
+    str x17, [_cpu, x10, lsl #3]
     gret
 6:  // rd=31 for ORR (immediate): writes SP, not XZR (only ANDS uses XZR).
     and x17, x17, #0xffffffffffff   // Mask to 48-bit address space
@@ -1320,20 +1272,16 @@ and_imm_store_result:
     gret
 
 .gadget eor_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-    ldr x9, [_pc]
-    add _pc, _pc, #8
+    ldp x8, x9, [_pc], #16
 
     and x10, x8, #0x1f
     ubfx x11, x8, #8, #5
     ubfx x12, x8, #16, #1
 
-    add x14, _cpu, #CPU_x0
 
     cmp x11, #31
     b.eq 1f
-    ldr x15, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x11, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
@@ -1345,7 +1293,7 @@ and_imm_store_result:
 4:
     cmp x10, #31
     b.eq 6f
-    str x17, [x14, x10, lsl #3]
+    str x17, [_cpu, x10, lsl #3]
     gret
 6:  // rd=31 for EOR (immediate): writes SP, not XZR (only ANDS uses XZR).
     and x17, x17, #0xffffffffffff   // Mask to 48-bit address space
@@ -1357,8 +1305,7 @@ and_imm_store_result:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | imm<<24 | sf<<30]
  */
 .gadget extr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -1367,17 +1314,16 @@ and_imm_store_result:
     ubfx x13, x8, #30, #1   // sf (0=32, 1=64)
 
     // Load Rn
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x15, #0
 2:
     // Load Rm
     cmp x11, #31
     b.eq 3f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     b 4f
 3:  mov x16, #0
 4:
@@ -1414,7 +1360,7 @@ and_imm_store_result:
 .Lextr_store:
     cmp x9, #31
     b.eq .Lextr_done
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 .Lextr_done:
     gret
 
@@ -1432,8 +1378,7 @@ and_imm_store_result:
 // SXTH: Sign-extend halfword (16-bit) to 32 or 64-bit
 // Code stream: [gadget addr][sf] (0=32-bit dest, 1=64-bit dest)
 .gadget sxth
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     cbz x8, 1f
     sxth _tmp, w0       // 64-bit
     gret
@@ -1443,8 +1388,7 @@ and_imm_store_result:
 // SXTB: Sign-extend byte (8-bit) to 32 or 64-bit
 // Code stream: [gadget addr][sf]
 .gadget sxtb
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     cbz x8, 1f
     sxtb _tmp, w0       // 64-bit
     gret
@@ -1460,8 +1404,7 @@ and_imm_store_result:
 // UXTH: Zero-extend halfword (16-bit)
 // Code stream: [gadget addr][sf]
 .gadget uxth
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     cbz x8, 1f
     uxth _tmp, w0       // to 64-bit (x0)
     gret
@@ -1471,8 +1414,7 @@ and_imm_store_result:
 // UXTB: Zero-extend byte (8-bit)
 // Code stream: [gadget addr][sf]
 .gadget uxtb
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     cbz x8, 1f
     uxtb _tmp, w0       // to 64-bit
     gret
@@ -1489,8 +1431,7 @@ and_imm_store_result:
 
 // CCMP: Conditional Compare (subtracts rm from rn)
 .gadget ccmp_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // rm
@@ -1511,17 +1452,16 @@ and_imm_store_result:
     lsr x15, x14, #28       // x15 = bits 31:28 in low 4 bits
 
     // Load Rn value
-    add x16, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x17, [x16, x9, lsl #3]
+    ldr x17, [_cpu, x9, lsl #3]
     b 2f
 1:  mov x17, #0
 2:
     // Load Rm value
     cmp x10, #31
     b.eq 3f
-    ldr x3, [x16, x10, lsl #3]
+    ldr x3, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x3, #0
 4:
@@ -1600,8 +1540,7 @@ ccmp_set_nzcv:
  * If condition is false: sets flags to the immediate nzcv value
  */
 .gadget ccmp_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // imm5
@@ -1613,10 +1552,9 @@ ccmp_set_nzcv:
     ldr w14, [_cpu, #CPU_nzcv]
 
     // Load Rn value
-    add x16, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x17, [x16, x9, lsl #3]
+    ldr x17, [_cpu, x9, lsl #3]
     b 2f
 1:  mov x17, #0
 2:
@@ -1681,8 +1619,7 @@ ccmpi_set_nzcv:
 
 // CCMN: Conditional Compare Negative (adds rm to rn)
 .gadget ccmn_reg
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // rm
@@ -1694,17 +1631,16 @@ ccmpi_set_nzcv:
     ldr w14, [_cpu, #CPU_nzcv]
 
     // Load Rn value
-    add x16, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x17, [x16, x9, lsl #3]
+    ldr x17, [_cpu, x9, lsl #3]
     b 2f
 1:  mov x17, #0
 2:
     // Load Rm value
     cmp x10, #31
     b.eq 3f
-    ldr x3, [x16, x10, lsl #3]
+    ldr x3, [_cpu, x10, lsl #3]
     b 4f
 3:  mov x3, #0
 4:
@@ -1778,8 +1714,7 @@ ccmn_set_nzcv:
  * If condition is false: sets flags to the immediate nzcv value
  */
 .gadget ccmn_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // imm5
@@ -1791,10 +1726,9 @@ ccmn_set_nzcv:
     ldr w14, [_cpu, #CPU_nzcv]
 
     // Load Rn value
-    add x16, _cpu, #CPU_x0
     cmp x9, #31
     b.eq 1f
-    ldr x17, [x16, x9, lsl #3]
+    ldr x17, [_cpu, x9, lsl #3]
     b 2f
 1:  mov x17, #0
 2:
@@ -1864,47 +1798,41 @@ ccmni_set_nzcv:
 
 // LSLV 64-bit fast path
 .gadget lslv_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
-    ldr x16, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     and x16, x16, #63
     lsl x17, x15, x16
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
     gret
 
 // LSRV 64-bit fast path
 .gadget lsrv_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
-    ldr x16, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     and x16, x16, #63
     lsr x17, x15, x16
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
     gret
 
 // ASRV 64-bit fast path
 .gadget asrv_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
-    ldr x16, [x14, x11, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
     and x16, x16, #63
     asr x17, x15, x16
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
     gret
 
 /*
@@ -1914,27 +1842,25 @@ ccmni_set_nzcv:
 
 // LSLV: Logical Shift Left Variable
 .gadget lslv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     // Load Rm (shift amount)
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     // Perform shift - only low 6 bits of Rm matter for 64-bit, 5 bits for 32-bit
     cbz x12, lslv_32
@@ -1950,30 +1876,28 @@ lslv_32:
 lslv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // LSRV: Logical Shift Right Variable
 .gadget lsrv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cbz x12, lsrv_32
     and x16, x16, #63
@@ -1987,30 +1911,28 @@ lsrv_32:
 lsrv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // ASRV: Arithmetic Shift Right Variable
 .gadget asrv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cbz x12, asrv_32
     and x16, x16, #63
@@ -2023,30 +1945,28 @@ asrv_32:
 asrv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // RORV: Rotate Right Variable
 .gadget rorv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cbz x12, rorv_32
     and x16, x16, #63
@@ -2059,30 +1979,28 @@ rorv_32:
 rorv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // UDIV: Unsigned Divide
 .gadget udiv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cbz x12, udiv_32
     udiv x17, x15, x16
@@ -2093,30 +2011,28 @@ udiv_32:
 udiv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // SDIV: Signed Divide
 .gadget sdiv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cbz x12, sdiv_32
     sdiv x17, x15, x16
@@ -2127,7 +2043,7 @@ sdiv_32:
 sdiv_store:
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32 instructions
@@ -2142,178 +2058,162 @@ sdiv_store:
 
 // CRC32B
 .gadget crc32b
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32b w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32H
 .gadget crc32h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32h w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32W
 .gadget crc32w
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32w w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32X (64-bit source, sf=1 only)
 .gadget crc32x
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32x w17, w15, x16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32CB
 .gadget crc32cb
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32cb w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32CH
 .gadget crc32ch
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32ch w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32CW
 .gadget crc32cw
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32cw w17, w15, w16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 // CRC32CX (64-bit source, sf=1 only)
 .gadget crc32cx
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:  cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:  crc32cx w17, w15, x16
     cmp x9, #31
     b.eq 3f
-    str x17, [x14, x9, lsl #3]
+    str x17, [_cpu, x9, lsl #3]
 3:  gret
 
 .arch_extension nocrc
@@ -2329,8 +2229,7 @@ sdiv_store:
  * This handles LSL, LSR, UBFX, UBFIZ aliases
  */
 .gadget ubfm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x3f       // immr
     ubfx x10, x8, #8, #6    // imms
@@ -2427,16 +2326,14 @@ ubfm_32_insert:
  * gen.c emits this when rn!=31 and rd!=31.
  */
 .gadget ubfm_fused
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x3f       // immr
     ubfx x10, x8, #8, #6    // imms
     ubfx x11, x8, #16, #1   // sf
     ubfx x3, x8, #20, #5    // rn
     ubfx x4, x8, #28, #5    // rd
     // Load source register rn
-    add x14, _cpu, #CPU_x0
-    ldr x0, [x14, x3, lsl #3]
+    ldr x0, [_cpu, x3, lsl #3]
     // Execute UBFM logic (same as gadget_ubfm)
     cbz x11, ubfm_f_32
     // 64-bit
@@ -2485,7 +2382,7 @@ ubfm_f_32_insert:
     and w0, w0, w5
     lsl w0, w0, w12
 ubfm_f_store:
-    str x0, [x14, x4, lsl #3]
+    str x0, [_cpu, x4, lsl #3]
     gret
 
 /*
@@ -2493,15 +2390,13 @@ ubfm_f_store:
  * Code stream: [gadget addr][immr(0:5) | imms(8:13) | sf(16) | rn(20:24) | rd(28:32)]
  */
 .gadget sbfm_fused
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x3f       // immr
     ubfx x10, x8, #8, #6    // imms
     ubfx x11, x8, #16, #1   // sf
     ubfx x3, x8, #20, #5    // rn
     ubfx x4, x8, #28, #5    // rd
-    add x14, _cpu, #CPU_x0
-    ldr x0, [x14, x3, lsl #3]
+    ldr x0, [_cpu, x3, lsl #3]
     cbz x11, sbfm_f_32
     // 64-bit
     cmp x10, x9
@@ -2545,7 +2440,7 @@ sbfm_f_32_insert:
     asr w0, w0, w5
     lsl w0, w0, w12
 sbfm_f_store:
-    str x0, [x14, x4, lsl #3]
+    str x0, [_cpu, x4, lsl #3]
     gret
 
 /*
@@ -2558,8 +2453,7 @@ sbfm_f_store:
  * Handles ASR, SBFX, SBFIZ aliases
  */
 .gadget sbfm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x3f       // immr
     ubfx x10, x8, #8, #6    // imms
@@ -2652,8 +2546,7 @@ sbfm_32_insert:
  *                          (wrap around behavior)
  */
 .gadget bfm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x3f       // immr
     ubfx x10, x8, #8, #6    // imms
@@ -2664,10 +2557,9 @@ sbfm_32_insert:
     mov x13, x0             // x13 = source (Rn value)
 
     // Load destination register value (Rd)
-    add x14, _cpu, #CPU_x0
     cmp x12, #31
     b.eq bfm_rd_zero
-    ldr x15, [x14, x12, lsl #3]
+    ldr x15, [_cpu, x12, lsl #3]
     b bfm_have_dest
 bfm_rd_zero:
     mov x15, #0             // XZR is always zero
@@ -2793,8 +2685,7 @@ bfm_32_wrap:
  *   111 = SXTX  (sign-extend doubleword)
  */
 .gadget add_ext
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -2804,12 +2695,11 @@ bfm_32_wrap:
     ubfx x14, x8, #30, #1   // sf
     ubfx x15, x8, #31, #1   // S
 
-    add x16, _cpu, #CPU_x0
 
     // Load Rn (or SP if rn == 31)
     cmp x10, #31
     b.eq add_ext_load_sp_rn
-    ldr x17, [x16, x10, lsl #3]
+    ldr x17, [_cpu, x10, lsl #3]
     b add_ext_load_rm
 add_ext_load_sp_rn:
     ldr x17, [_cpu, #CPU_sp]
@@ -2819,7 +2709,7 @@ add_ext_load_rm:
     cmp x11, #31
     mov x3, #0
     b.eq add_ext_apply
-    ldr x3, [x16, x11, lsl #3]
+    ldr x3, [_cpu, x11, lsl #3]
 
 add_ext_apply:
     // Apply extension based on option
@@ -2864,7 +2754,7 @@ add_ext_store:
     // Store result
     cmp x9, #31
     b.eq add_ext_store_sp
-    str x19, [x16, x9, lsl #3]
+    str x19, [_cpu, x9, lsl #3]
     gret
 add_ext_store_sp:
     // Mask to 48 bits before writing to SP
@@ -2873,8 +2763,7 @@ add_ext_store_sp:
     gret
 
 .gadget sub_ext
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -2884,12 +2773,11 @@ add_ext_store_sp:
     ubfx x14, x8, #30, #1   // sf
     ubfx x15, x8, #31, #1   // S
 
-    add x16, _cpu, #CPU_x0
 
     // Load Rn (or SP if rn == 31)
     cmp x10, #31
     b.eq sub_ext_load_sp_rn
-    ldr x17, [x16, x10, lsl #3]
+    ldr x17, [_cpu, x10, lsl #3]
     b sub_ext_load_rm
 sub_ext_load_sp_rn:
     ldr x17, [_cpu, #CPU_sp]
@@ -2899,7 +2787,7 @@ sub_ext_load_rm:
     cmp x11, #31
     mov x3, #0
     b.eq sub_ext_apply
-    ldr x3, [x16, x11, lsl #3]
+    ldr x3, [_cpu, x11, lsl #3]
 
 sub_ext_apply:
     // Apply extension
@@ -2941,7 +2829,7 @@ sub_ext_32:
 sub_ext_store:
     cmp x9, #31
     b.eq sub_ext_store_sp
-    str x19, [x16, x9, lsl #3]
+    str x19, [_cpu, x9, lsl #3]
     gret
 sub_ext_store_sp:
     // Mask to 48 bits before writing to SP
@@ -2955,8 +2843,7 @@ sub_ext_store_sp:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | option<<24 | imm3<<27 | sf<<30]
  */
 .gadget subs_ext
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -2965,12 +2852,11 @@ sub_ext_store_sp:
     ubfx x13, x8, #27, #3   // imm3 (shift amount)
     ubfx x14, x8, #30, #1   // sf
 
-    add x16, _cpu, #CPU_x0
 
     // Load Rn (or SP if rn == 31)
     cmp x10, #31
     b.eq subs_ext_load_sp_rn
-    ldr x17, [x16, x10, lsl #3]
+    ldr x17, [_cpu, x10, lsl #3]
     b subs_ext_load_rm
 subs_ext_load_sp_rn:
     ldr x17, [_cpu, #CPU_sp]
@@ -2980,7 +2866,7 @@ subs_ext_load_rm:
     cmp x11, #31
     mov x3, #0
     b.eq subs_ext_apply
-    ldr x3, [x16, x11, lsl #3]
+    ldr x3, [_cpu, x11, lsl #3]
 
 subs_ext_apply:
     // Apply extension based on option field
@@ -3028,7 +2914,7 @@ subs_ext_store_flags:
     // Store result (only if rd != 31, i.e., not CMP)
     cmp x9, #31
     b.eq subs_ext_done      // rd=31 means ZR (CMP), discard result
-    str x19, [x16, x9, lsl #3]
+    str x19, [_cpu, x9, lsl #3]
 subs_ext_done:
     gret
 
@@ -3038,8 +2924,7 @@ subs_ext_done:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | option<<24 | imm3<<27 | sf<<30]
  */
 .gadget adds_ext
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -3048,12 +2933,11 @@ subs_ext_done:
     ubfx x13, x8, #27, #3   // imm3 (shift amount)
     ubfx x14, x8, #30, #1   // sf
 
-    add x16, _cpu, #CPU_x0
 
     // Load Rn (or SP if rn == 31)
     cmp x10, #31
     b.eq adds_ext_load_sp_rn
-    ldr x17, [x16, x10, lsl #3]
+    ldr x17, [_cpu, x10, lsl #3]
     b adds_ext_load_rm
 adds_ext_load_sp_rn:
     ldr x17, [_cpu, #CPU_sp]
@@ -3063,7 +2947,7 @@ adds_ext_load_rm:
     cmp x11, #31
     mov x3, #0
     b.eq adds_ext_apply
-    ldr x3, [x16, x11, lsl #3]
+    ldr x3, [_cpu, x11, lsl #3]
 
 adds_ext_apply:
     // Apply extension based on option field
@@ -3111,7 +2995,7 @@ adds_ext_store_flags:
     // Store result (only if rd != 31, i.e., not CMN)
     cmp x9, #31
     b.eq adds_ext_done
-    str x19, [x16, x9, lsl #3]
+    str x19, [_cpu, x9, lsl #3]
 adds_ext_done:
     gret
 
@@ -3123,8 +3007,7 @@ adds_ext_done:
 // MADD: Xd = Xa + (Xn * Xm)
 // MUL is MADD with Ra=XZR (31)
 .gadget madd
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -3132,25 +3015,24 @@ adds_ext_done:
     ubfx x12, x8, #24, #5   // ra
     ubfx x13, x8, #29, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     // Load Rm
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     // Load Ra
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     // Compute: result = Ra + (Rn * Rm)
     cbz x13, madd_32
@@ -3166,14 +3048,13 @@ madd_32:
 madd_store:
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 // MSUB: Xd = Xa - (Xn * Xm)
 // MNEG is MSUB with Ra=XZR (31)
 .gadget msub
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -3181,22 +3062,21 @@ madd_store:
     ubfx x12, x8, #24, #5   // ra
     ubfx x13, x8, #29, #1   // sf
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     // Compute: result = Ra - (Rn * Rm)
     cbz x13, msub_32
@@ -3211,151 +3091,143 @@ msub_32:
 msub_store:
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 // SMADDL: Xd = Xa + (sign_extend(Wn) * sign_extend(Wm))
 // SMULL is SMADDL with Ra=XZR (31)
 .gadget smaddl
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn (use full register, smaddl will take low 32 bits)
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     // Load Rm
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     // Load Xa (64-bit)
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     // Compute: result = Xa + (sign_extend(Wn) * sign_extend(Wm))
     smaddl x3, w15, w16, x17
 
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 // SMSUBL: Xd = Xa - (sign_extend(Wn) * sign_extend(Wm))
 // SMNEGL is SMSUBL with Ra=XZR (31)
 .gadget smsubl
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     smsubl x3, w15, w16, x17
 
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 // UMADDL: Xd = Xa + (zero_extend(Wn) * zero_extend(Wm))
 // UMULL is UMADDL with Ra=XZR (31)
 .gadget umaddl
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     umaddl x3, w15, w16, x17
 
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 // UMSUBL: Xd = Xa - (zero_extend(Wn) * zero_extend(Wm))
 // UMNEGL is UMSUBL with Ra=XZR (31)
 .gadget umsubl
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    add x14, _cpu, #CPU_x0
 
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     cmp x12, #31
     mov x17, #0
     b.eq 3f
-    ldr x17, [x14, x12, lsl #3]
+    ldr x17, [_cpu, x12, lsl #3]
 3:
     umsubl x3, w15, w16, x17
 
     cmp x9, #31
     b.eq 4f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 4:  gret
 
 
@@ -3366,17 +3238,15 @@ msub_store:
 
 // REV - Reverse bytes (64-bit or 32-bit)
 .gadget rev
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #24, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
@@ -3389,22 +3259,20 @@ msub_store:
 .Lrev_store:
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 // REV16 - Reverse bytes in each 16-bit halfword
 .gadget rev16
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #24, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
@@ -3416,43 +3284,39 @@ msub_store:
 .Lrev16_store:
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 // REV32 - Reverse bytes in each 32-bit word (64-bit only)
 .gadget rev32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
     rev32 _tmp, _tmp
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 // CLZ - Count Leading Zeros
 .gadget clz
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #24, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
@@ -3464,22 +3328,20 @@ msub_store:
 .Lclz_store:
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 // CLS - Count Leading Sign bits
 .gadget cls
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #24, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
@@ -3491,22 +3353,20 @@ msub_store:
 .Lcls_store:
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 // RBIT - Reverse Bits
 .gadget rbit
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #24, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr _tmp, [x13, x10, lsl #3]
+    ldr _tmp, [_cpu, x10, lsl #3]
     b 2f
 1:  mov _tmp, #0
 2:
@@ -3518,7 +3378,7 @@ msub_store:
 .Lrbit_store:
     cmp x9, #31
     b.eq 3f
-    str _tmp, [x13, x9, lsl #3]
+    str _tmp, [_cpu, x9, lsl #3]
 3:  gret
 
 /*
@@ -3528,15 +3388,13 @@ msub_store:
 // MSR TPIDR_EL0, Xt - write TLS pointer
 // Code stream: [gadget addr][rt]
 .gadget msr_tpidr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x8, x8, #0x1f       // rt
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x10, [x9, x8, lsl #3]
+    ldr x10, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x10, #0
 2:
@@ -3546,48 +3404,42 @@ msub_store:
 // MRS Xt, TPIDR_EL0 - read TLS pointer
 // Code stream: [gadget addr][rt]
 .gadget mrs_tpidr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x8, x8, #0x1f       // rt
 
     ldr x10, [_cpu, #CPU_tls_ptr]
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    str x10, [x9, x8, lsl #3]
+    str x10, [_cpu, x8, lsl #3]
 1:  gret
 
 // MRS Xt, NZCV - read condition flags register
 // Code stream: [gadget addr][rt]
 // NZCV value is in bits [31:28] of the word
 .gadget mrs_nzcv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f       // rt
 
     ldr w10, [_cpu, #CPU_nzcv]
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
     // Zero-extend to 64-bit and store
     mov x11, x10
-    str x11, [x9, x8, lsl #3]
+    str x11, [_cpu, x8, lsl #3]
 1:  gret
 
 // MSR NZCV, Xt - write condition flags register
 // Code stream: [gadget addr][rt]
 .gadget msr_nzcv
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f       // rt
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x10, [x9, x8, lsl #3]
+    ldr x10, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x10, #0
 2:
@@ -3597,14 +3449,12 @@ msub_store:
 // MSR FPCR, Xt - write floating-point control register
 // Code stream: [gadget addr][rt]
 .gadget msr_fpcr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f       // rt
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x10, [x9, x8, lsl #3]
+    ldr x10, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x10, #0
 2:
@@ -3615,14 +3465,12 @@ msub_store:
 // MSR FPSR, Xt - write floating-point status register
 // Code stream: [gadget addr][rt]
 .gadget msr_fpsr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f       // rt
 
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    ldr x10, [x9, x8, lsl #3]
+    ldr x10, [_cpu, x8, lsl #3]
     b 2f
 1:  mov x10, #0
 2:
@@ -3634,16 +3482,14 @@ msub_store:
 // Go runtime uses this for async preemption control.
 // Code stream: [gadget addr][rt]
 .gadget msr_daif
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     // NOP — we don't emulate interrupt masking
     gret
 
 // DC ZVA, Xt - zero a 64-byte naturally aligned data-cache block.
 // Code stream: [gadget addr][rt]
 .gadget dc_zva
-    ldr x8, [_pc]           // rt
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8           // rt
     and x8, x8, #0x1f
 
     add x9, _cpu, #CPU_x0
@@ -3837,10 +3683,9 @@ msub_store:
     b .Lmrs_store
 
 .Lmrs_store:
-    add x9, _cpu, #CPU_x0
     cmp x8, #31
     b.eq 1f
-    str x10, [x9, x8, lsl #3]
+    str x10, [_cpu, x8, lsl #3]
 1:  gret
 
 /*
@@ -3856,15 +3701,13 @@ msub_store:
  * This duplicates the low 8 bits of GPR Rn to all 16 bytes of vector Vd.
  */
 .gadget dup_gpr_to_v16b
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
     
     // Load GPR value
-    add x11, _cpu, #CPU_x0
-    ldr x12, [x11, x10, lsl #3]
+    ldr x12, [_cpu, x10, lsl #3]
     
     // Extract low byte and replicate to all 16 bytes
     and x12, x12, #0xff
@@ -3888,8 +3731,7 @@ msub_store:
  * Q: 0=64-bit vector (lower half only), 1=128-bit vector
  */
 .gadget dup_gpr_to_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
@@ -3897,10 +3739,9 @@ msub_store:
     ubfx x17, x8, #24, #1   // Q
 
     // Load GPR value
-    add x12, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x13, [x12, x10, lsl #3]
+    ldr x13, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x13, #0             // XZR
 2:
@@ -3968,8 +3809,7 @@ msub_store:
  * Q: 0=64-bit vector (lower half only), 1=128-bit vector
  */
 .gadget dup_elem_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (vector)
@@ -4091,8 +3931,7 @@ msub_store:
  * Result is stored in a scalar register (B/H/S/D) with upper bits cleared
  */
 .gadget dup_elem_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (scalar dest)
     ubfx x10, x8, #8, #5    // rn (vector source)
@@ -4196,8 +4035,7 @@ msub_store:
  * elem_size: 0=B, 1=H, 2=S, 3=D
  */
 .gadget ins_elem_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (vector)
@@ -4381,8 +4219,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget mov_v_to_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (vector)
@@ -4395,8 +4232,7 @@ msub_store:
     // Store to GPR (check for XZR)
     cmp x9, #31
     b.eq 1f                 // XZR - discard
-    add x14, _cpu, #CPU_x0
-    str x13, [x14, x9, lsl #3]
+    str x13, [_cpu, x9, lsl #3]
 1:  gret
 
 /*
@@ -4407,8 +4243,7 @@ msub_store:
  * index: element index within 128-bit vector
  */
 .gadget umov_vec_to_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -4482,10 +4317,9 @@ msub_store:
     mov x3, x15
 
 .Lumov_store:
-    add x14, _cpu, #CPU_x0
     cmp x9, #31
     b.eq .Lumov_done
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 .Lumov_done:
     gret
 
@@ -4498,18 +4332,16 @@ msub_store:
  * index: S element index (0..3)
  */
 .gadget ins_gpr_to_vec_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
     ubfx x11, x8, #16, #2   // index
 
     // Load 32-bit value from GPR
-    add x12, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x13, [x12, x10, lsl #3]
+    ldr x13, [_cpu, x10, lsl #3]
     b 2f
 1:  mov w13, #0
 2:
@@ -4532,18 +4364,16 @@ msub_store:
  * index: D element index (0..1)
  */
 .gadget ins_gpr_to_vec_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
     ubfx x11, x8, #16, #1   // index (0 or 1)
 
     // Load 64-bit value from GPR
-    add x12, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x13, [x12, x10, lsl #3]
+    ldr x13, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x13, #0
 2:
@@ -4562,17 +4392,15 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | index<<16]
  */
 .gadget ins_gpr_to_vec_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
     ubfx x11, x8, #16, #3   // index (0..7)
 
-    add x12, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x13, [x12, x10, lsl #3]
+    ldr x13, [_cpu, x10, lsl #3]
     b 2f
 1:  mov w13, #0
 2:
@@ -4589,17 +4417,15 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | index<<16]
  */
 .gadget ins_gpr_to_vec_b
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (vector)
     ubfx x10, x8, #8, #5    // rn (gpr)
     ubfx x11, x8, #16, #4   // index (0..15)
 
-    add x12, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x13, [x12, x10, lsl #3]
+    ldr x13, [_cpu, x10, lsl #3]
     b 2f
 1:  mov w13, #0
 2:
@@ -4617,8 +4443,7 @@ msub_store:
  * Extends 8 bytes to 8 halfwords (sign-extend), then shift left
  */
 .gadget sshll_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -4675,8 +4500,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16]
  */
 .gadget ushll_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4725,8 +4549,7 @@ msub_store:
  * Extends 4 halfwords to 4 words (sign-extend), then shift left
  */
 .gadget sshll_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4762,8 +4585,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16]
  */
 .gadget ushll_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4800,8 +4622,7 @@ msub_store:
  * Reads bytes 8..15, sign-extends to 8 halfwords
  */
 .gadget sshll2_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4843,8 +4664,7 @@ msub_store:
     gret
 
 .gadget ushll2_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4886,8 +4706,7 @@ msub_store:
     gret
 
 .gadget sshll2_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4917,8 +4736,7 @@ msub_store:
     gret
 
 .gadget ushll2_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4948,8 +4766,7 @@ msub_store:
     gret
 
 .gadget sshll2_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -4974,8 +4791,7 @@ msub_store:
     gret
 
 .gadget ushll2_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -5008,8 +4824,7 @@ msub_store:
  * shift: immediate shift (0..31)
  */
 .gadget sshll_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5046,8 +4861,7 @@ msub_store:
  * shift: immediate shift (0..31)
  */
 .gadget ushll_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5083,8 +4897,7 @@ msub_store:
 
 // SHLL B->H: each byte << 8, result is halfword
 .gadget shll_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     add x12, _cpu, #CPU_fp
@@ -5122,8 +4935,7 @@ msub_store:
 
 // SHLL2 B->H: upper 8 bytes << 8
 .gadget shll2_vec_b_to_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x12, _cpu, #CPU_fp
@@ -5161,8 +4973,7 @@ msub_store:
 
 // SHLL H->S: each halfword << 16
 .gadget shll_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x12, _cpu, #CPU_fp
@@ -5188,8 +4999,7 @@ msub_store:
 
 // SHLL2 H->S: upper 4 halfwords << 16
 .gadget shll2_vec_h_to_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x12, _cpu, #CPU_fp
@@ -5215,8 +5025,7 @@ msub_store:
 
 // SHLL S->D: each word << 32
 .gadget shll_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x12, _cpu, #CPU_fp
@@ -5236,8 +5045,7 @@ msub_store:
 
 // SHLL2 S->D: upper 2 words << 32
 .gadget shll2_vec_s_to_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x12, _cpu, #CPU_fp
@@ -5263,8 +5071,7 @@ msub_store:
  * hi: 0=XTN (write low half, clear high), 1=XTN2 (write high half)
  */
 .gadget xtn_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5333,8 +5140,7 @@ msub_store:
  * Q: 0=64-bit vector, 1=128-bit vector
  */
 .gadget uzp1_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5411,8 +5217,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget uzp2_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5487,8 +5292,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget trn1_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5563,8 +5367,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget trn2_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5639,8 +5442,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget zip1_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5715,8 +5517,7 @@ msub_store:
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget zip2_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5792,8 +5593,7 @@ msub_store:
  * Q: 0=64-bit vector (.8B), 1=128-bit vector (.16B)
  */
 .gadget rev16_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5824,8 +5624,7 @@ msub_store:
  * Q: 0=64-bit vector, 1=128-bit vector
  */
 .gadget rev32_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5881,8 +5680,7 @@ msub_store:
  * Q: 0=64-bit vector, 1=128-bit vector
  */
 .gadget rev64_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5945,8 +5743,7 @@ msub_store:
  * Q: 0=8-byte (.8B), 1=16-byte (.16B)
  */
 .gadget rbit_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -5983,8 +5780,7 @@ msub_store:
  */
 .macro make_fp_vec_two_reg_misc name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #1   // sz (0=single, 1=double)
@@ -6056,8 +5852,7 @@ make_fp_vec_two_reg_misc frinti_vec, frinti
  * Q: 0 = FCVTN (write lower half, zero upper), 1 = FCVTN2 (preserve lower)
  */
 .gadget fcvtn_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #1   // size
@@ -6109,8 +5904,7 @@ make_fp_vec_two_reg_misc frinti_vec, frinti
  * Q: 0 = FCVTL (lower half), 1 = FCVTL2 (upper half)
  */
 .gadget fcvtl_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #1   // size
@@ -6153,8 +5947,7 @@ make_fp_vec_two_reg_misc frinti_vec, frinti
  * Q: 0 = FCVTXN (write lower half, zero upper), 1 = FCVTXN2 (preserve lower)
  */
 .gadget fcvtxn_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x17, x8, #24, #1   // Q / upper destination half
@@ -6186,8 +5979,7 @@ make_fp_vec_two_reg_misc frinti_vec, frinti
  */
 .macro make_fp_vec_cmp_zero name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #1   // sz (0=single, 1=double)
@@ -6229,8 +6021,7 @@ make_fp_vec_cmp_zero fcmlt_zero, fcmlt
  */
 .macro make_fp_vec_unary name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #1   // sz (0=single, 1=double)
@@ -6266,6 +6057,24 @@ make_fp_vec_unary fsqrt_vec, fsqrt
 make_fp_vec_unary frecpe_vec, frecpe
 make_fp_vec_unary frsqrte_vec, frsqrte
 
+// URECPE / URSQRTE - unsigned integer estimates, 32-bit elements only
+// Code stream: [gadget addr][rd | rn<<8 | Q<<24]
+.macro make_uint_estimate insn
+.gadget \insn\()_vec
+    ldr x8, [_pc], #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    add x13, _cpu, #CPU_fp
+    ldr q0, [x13, x10, lsl #4]
+    \insn v0.4s, v0.4s
+    tbnz x8, #24, 1f
+    mov v0.8b, v0.8b
+1:  str q0, [x13, x9, lsl #4]
+    gret
+.endm
+make_uint_estimate urecpe
+make_uint_estimate ursqrte
+
 /*
  * Scalar FRECPE / FRSQRTE / FRECPX (single or double) under the guest's FPCR
  * and FPSR (they raise IOC/DZC and honour FZ). Writing the scalar register
@@ -6274,8 +6083,7 @@ make_fp_vec_unary frsqrte_vec, frsqrte
  */
 .macro make_fp_scalar_estimate name, insn
 .gadget \name
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #1
@@ -6302,8 +6110,7 @@ make_fp_scalar_estimate frecpx_scalar, frecpx
  */
 .macro make_int_vec_cmp_zero name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #2   // size
@@ -6373,8 +6180,7 @@ make_int_vec_cmp_zero cmeq_zero, cmeq
  * Only valid for .8B (Q=0) and .16B (Q=1)
  */
 .gadget cnt_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6409,8 +6215,7 @@ make_int_vec_cmp_zero cmeq_zero, cmeq
  * Result is scalar: Vd.element = sum of all Vn elements
  */
 .gadget addv_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6473,8 +6278,7 @@ make_int_vec_cmp_zero cmeq_zero, cmeq
  */
 .macro make_across_addlv name, insn_b_16, insn_b_8, insn_h_8, insn_h_4, insn_s_4
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6537,8 +6341,7 @@ make_across_addlv uaddlv, "uaddlv h1, v0.16b", "uaddlv h1, v0.8b", "uaddlv s1, v
  */
 .macro make_across_minmax name, insn_b_16, insn_b_8, insn_h_8, insn_h_4, insn_s_4, insn_s_2
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // size
@@ -6597,8 +6400,7 @@ make_across_minmax sminv, "sminv b1, v0.16b", "sminv b1, v0.8b", "sminv h1, v0.8
  */
 .macro make_fp_across name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     add x13, _cpu, #CPU_fp
@@ -6626,8 +6428,7 @@ make_fp_across fminnmv, fminnmv
  * Q: 0=64-bit vector, 1=128-bit vector
  */
 .gadget add_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6704,8 +6505,7 @@ make_fp_across fminnmv, fminnmv
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget sub_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6782,8 +6582,7 @@ make_fp_across fminnmv, fminnmv
  * result = (Vn + Vm) >> 1 (signed, no overflow)
  */
 .gadget shadd_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6853,8 +6652,7 @@ make_fp_across fminnmv, fminnmv
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget uhadd_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6924,8 +6722,7 @@ make_fp_across fminnmv, fminnmv
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget srhadd_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -6995,8 +6792,7 @@ make_fp_across fminnmv, fminnmv
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | size<<24 | Q<<26]
  */
 .gadget urhadd_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -7068,8 +6864,7 @@ make_fp_across fminnmv, fminnmv
  * Note: Address must already be computed in _addr by calc_addr_imm
  */
 .gadget str_q
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     
     and x9, x8, #0x1f       // rt (vector register index)
     
@@ -7111,8 +6906,7 @@ make_fp_across fminnmv, fminnmv
  * Code stream: [gadget addr][rt | rt2<<8]
  */
 .gadget stp_q
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     
     and x9, x8, #0x1f       // rt (first vector)
     ubfx x10, x8, #8, #5    // rt2 (second vector)
@@ -7165,8 +6959,7 @@ make_fp_across fminnmv, fminnmv
  * Stores low 8 bits of Vt
  */
 .gadget str_simd_b
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f       // rt (vector reg index)
 
     // Get low 64 bits of vector register
@@ -7188,8 +6981,7 @@ make_fp_across fminnmv, fminnmv
  * Stores low 16 bits of Vt
  */
 .gadget str_simd_h
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f
 
     add x9, _cpu, #CPU_fp
@@ -7209,8 +7001,7 @@ make_fp_across fminnmv, fminnmv
  * STR St, [Xn, #imm] - Store single (32-bit) from SIMD register
  */
 .gadget str_simd_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f
 
     add x9, _cpu, #CPU_fp
@@ -7229,8 +7020,7 @@ make_fp_across fminnmv, fminnmv
  * STR Dt, [Xn, #imm] - Store double (64-bit) from SIMD register
  */
 .gadget str_simd_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f
 
     add x9, _cpu, #CPU_fp
@@ -7249,8 +7039,7 @@ make_fp_across fminnmv, fminnmv
  * STR Qt, [Xn, #imm] - Store quad (128-bit) from SIMD register
  */
 .gadget str_simd_q
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x8, x8, #0x1f
 
     add x9, _cpu, #CPU_fp
@@ -7275,8 +7064,7 @@ make_fp_across fminnmv, fminnmv
  * Note: read_prep destroys x8-x10, so save rt to x23 (callee-saved)
  */
 .gadget ldr_simd_b
-    ldr x23, [_pc]
-    add _pc, _pc, #8
+    ldr x23, [_pc], #8
     and x23, x23, #0x1f       // rt saved in x23
 
     mov x24, _addr              // Save guest address for writeback
@@ -7297,8 +7085,7 @@ make_fp_across fminnmv, fminnmv
  * LDR Ht, [Xn, #imm] - Load halfword into SIMD register
  */
 .gadget ldr_simd_h
-    ldr x23, [_pc]
-    add _pc, _pc, #8
+    ldr x23, [_pc], #8
     and x23, x23, #0x1f
 
     mov x24, _addr              // Save guest address for writeback
@@ -7318,8 +7105,7 @@ make_fp_across fminnmv, fminnmv
  * LDR St, [Xn, #imm] - Load single into SIMD register
  */
 .gadget ldr_simd_s
-    ldr x23, [_pc]
-    add _pc, _pc, #8
+    ldr x23, [_pc], #8
     and x23, x23, #0x1f
 
     mov x24, _addr              // Save guest address for writeback
@@ -7339,8 +7125,7 @@ make_fp_across fminnmv, fminnmv
  * LDR Dt, [Xn, #imm] - Load double into SIMD register
  */
 .gadget ldr_simd_d
-    ldr x23, [_pc]
-    add _pc, _pc, #8
+    ldr x23, [_pc], #8
     and x23, x23, #0x1f
 
     mov x24, _addr              // Save guest address for writeback
@@ -7360,8 +7145,7 @@ make_fp_across fminnmv, fminnmv
  * LDR Qt, [Xn, #imm] - Load quad into SIMD register
  */
 .gadget ldr_simd_q
-    ldr x23, [_pc]
-    add _pc, _pc, #8
+    ldr x23, [_pc], #8
     and x23, x23, #0x1f
 
     mov x24, _addr              // Save guest address for writeback
@@ -7420,8 +7204,7 @@ make_fp_across fminnmv, fminnmv
  * STP St, St2, [addr] - Store pair of 32-bit SIMD registers
  */
 .gadget stp_simd_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f       // rt
     ubfx x24, x8, #8, #5     // rt2
 
@@ -7449,8 +7232,7 @@ make_fp_across fminnmv, fminnmv
  * STP Dt, Dt2, [addr] - Store pair of 64-bit SIMD registers
  */
 .gadget stp_simd_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f
     ubfx x24, x8, #8, #5
 
@@ -7478,8 +7260,7 @@ make_fp_across fminnmv, fminnmv
  * Each Q register is 16 bytes, so total is 32 bytes
  */
 .gadget stp_simd_q
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f       // rt
     ubfx x24, x8, #8, #5     // rt2
 
@@ -7515,8 +7296,7 @@ make_fp_across fminnmv, fminnmv
  * LDP St, St2, [addr] - Load pair of 32-bit SIMD registers
  */
 .gadget ldp_simd_s
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f       // rt
     ubfx x24, x8, #8, #5     // rt2
 
@@ -7547,8 +7327,7 @@ make_fp_across fminnmv, fminnmv
  * LDP Dt, Dt2, [addr] - Load pair of 64-bit SIMD registers
  */
 .gadget ldp_simd_d
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f
     ubfx x24, x8, #8, #5
 
@@ -7575,8 +7354,7 @@ make_fp_across fminnmv, fminnmv
  * LDP Qt, Qt2, [addr] - Load pair of 128-bit SIMD registers
  */
 .gadget ldp_simd_q
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x23, x8, #0x1f
     ubfx x24, x8, #8, #5
 
@@ -7610,8 +7388,7 @@ make_fp_across fminnmv, fminnmv
  * - imm8=0, cmode=0, op=1 -> MVNI Vd, #0 (all ones)
  */
 .gadget movi_v
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #1    // Q
@@ -7659,14 +7436,10 @@ movi_really_zero:
  * Code stream: [gadget][rd][imm_lo][imm_hi]
  */
 .gadget set_vec_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
-    ldr x10, [_pc]          // imm_lo
-    add _pc, _pc, #8
-    ldr x11, [_pc]          // imm_hi
-    add _pc, _pc, #8
+    ldp x10, x11, [_pc], #16          // imm_lo          // imm_hi
 
     add x12, _cpu, #CPU_fp
     lsl x13, x9, #4
@@ -7709,15 +7482,11 @@ movi_really_zero:
  * Code stream: [gadget][rd | Q<<8][imm_lo][imm_hi]
  */
 .gadget orr_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x17, x8, #8, #1    // Q
-    ldr x10, [_pc]          // imm_lo
-    add _pc, _pc, #8
-    ldr x11, [_pc]          // imm_hi
-    add _pc, _pc, #8
+    ldp x10, x11, [_pc], #16          // imm_lo          // imm_hi
 
     add x12, _cpu, #CPU_fp
     lsl x13, x9, #4
@@ -7743,15 +7512,11 @@ movi_really_zero:
  * Code stream: [gadget][rd | Q<<8][imm_lo][imm_hi]
  */
 .gadget bic_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x17, x8, #8, #1    // Q
-    ldr x10, [_pc]          // imm_lo
-    add _pc, _pc, #8
-    ldr x11, [_pc]          // imm_hi
-    add _pc, _pc, #8
+    ldp x10, x11, [_pc], #16          // imm_lo          // imm_hi
 
     add x12, _cpu, #CPU_fp
     lsl x13, x9, #4
@@ -7780,8 +7545,7 @@ movi_really_zero:
  */
 .macro make_vec_shift_three_same name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -7911,8 +7675,7 @@ make_vec_shift_three_same uqsub, uqsub
 // Use a dedicated macro that omits the .2d path
 .macro make_vec_three_same_noD name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -7977,8 +7740,7 @@ make_vec_shift_three_same cmge_reg, cmge
  */
 .macro make_fp_vec_three_same name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8035,8 +7797,7 @@ make_fp_vec_three_same fp_fmulx, fmulx
  */
 .macro make_fp_vec_three_same_accum name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8089,6 +7850,8 @@ make_fp_vec_three_same fp_fminnm, fminnm
 make_fp_vec_three_same fp_faddp, faddp
 make_fp_vec_three_same fp_fmaxp, fmaxp
 make_fp_vec_three_same fp_fminp, fminp
+make_fp_vec_three_same fp_fmaxnmp, fmaxnmp
+make_fp_vec_three_same fp_fminnmp, fminnmp
 make_fp_vec_three_same fp_frecps, frecps
 make_fp_vec_three_same fp_frsqrts, frsqrts
 make_fp_vec_three_same fp_fcmeq, fcmeq
@@ -8131,8 +7894,7 @@ make_fp_vec_three_same fp_fabd, fabd
  */
 .macro make_narrow_vec name, insn_b_lo, insn_b_hi, insn_h_lo, insn_h_hi, insn_s_lo, insn_s_hi
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // size
@@ -8185,8 +7947,7 @@ make_fp_vec_three_same fp_fabd, fabd
  */
 .macro make_pairwise_addl name, insn_b_8, insn_b_16, insn_h_4, insn_h_8, insn_s_2, insn_s_4
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // size
@@ -8242,8 +8003,7 @@ make_fp_vec_three_same fp_fabd, fabd
  */
 .macro make_shrn_vec name, sh8h, sh4s, sh2d
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #8   // shift amount
@@ -8310,8 +8070,7 @@ make_pairwise_addl saddlp, "saddlp v1.4h, v0.8b", "saddlp v1.8h, v0.16b", "saddl
 // For accumulate variants, load dest into v1 first (native insn accumulates into v1)
 .macro make_pairwise_accl name, insn_b_8, insn_b_16, insn_h_4, insn_h_8, insn_s_2, insn_s_4
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // size
@@ -8378,8 +8137,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * AND - Bitwise AND vector
  */
 .gadget and_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8417,8 +8175,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * ORR - Bitwise OR vector
  */
 .gadget orr_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8454,8 +8211,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * EOR - Bitwise exclusive OR vector
  */
 .gadget eor_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8492,8 +8248,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * Vd = (Vn & Vd) | (Vm & ~Vd)
  */
 .gadget bsl_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8540,8 +8295,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * Vd = (Vn & Vm) | (Vd & ~Vm)
  */
 .gadget bit_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8588,8 +8342,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * Vd = (Vn & ~Vm) | (Vd & Vm)
  */
 .gadget bif_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8635,8 +8388,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
  * BIC - Bit clear (Vn AND NOT Vm)
  */
 .gadget bic_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8670,8 +8422,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
 
 // ORN - Bitwise OR NOT (Vd = Vn OR NOT Vm)
 .gadget orn_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8707,8 +8458,7 @@ make_narrow_vec uqxtn, "uqxtn v1.8b, v0.8h", "uqxtn2 v1.16b, v0.8h", "uqxtn v1.4
 // Vd = Vd + |Vn - Vm|  (accumulate into Vd, so must read Vd first)
 .macro make_vec_aba name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8779,8 +8529,7 @@ make_vec_aba uaba, uaba
  * For Q=0 (64-bit):  result[i] = concat[imm4+i] for i=0..7, imm4 must be 0-7
  */
 .gadget ext_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -8878,272 +8627,77 @@ make_vec_aba uaba, uaba
     gret
 
 /*
+ * Vector shifts by an immediate, in host vector instructions: the count goes
+ * into a vector (negative for a right shift; only the lowest byte of each
+ * element counts, so one byte pattern serves every element size).
+ * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
+ *   dir   left/right      insn  ushl/sshl
+ *   kind  plain (replace Vd), add (accumulate), ins (keep the bits not shifted into)
+ */
+.macro vshift_body insn, kind, t
+    .ifc \kind,ins
+        movi v3.16b, #0xff
+        ushl v3.\t, v3.\t, v2.\t
+    .endif
+    \insn v1.\t, v1.\t, v2.\t
+    .ifc \kind,add
+        add v1.\t, v1.\t, v0.\t
+    .endif
+    .ifc \kind,ins
+        bif v1.16b, v0.16b, v3.16b
+    .endif
+.endm
+.macro vshift_imm name, dir, insn, kind
+.gadget \name
+    ldr x8, [_pc], #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    ubfx x11, x8, #16, #8
+    ubfx x12, x8, #24, #2
+    add x13, _cpu, #CPU_fp
+    .ifc \dir,right
+        neg w11, w11
+    .endif
+    ldr q1, [x13, x10, lsl #4]
+    .ifnc \kind,plain
+        ldr q0, [x13, x9, lsl #4]
+    .endif
+    dup v2.16b, w11
+    cmp w12, #2
+    b.eq 2f
+    b.hi 3f
+    cbnz w12, 1f
+    vshift_body \insn, \kind, 16b
+    b 4f
+1:  vshift_body \insn, \kind, 8h
+    b 4f
+2:  vshift_body \insn, \kind, 4s
+    b 4f
+3:  vshift_body \insn, \kind, 2d
+4:  tbnz x8, #28, 5f
+    mov v1.8b, v1.8b            // 64-bit form: clears the upper half
+5:  str q1, [x13, x9, lsl #4]
+    gret
+.endm
+/*
  * SHL (vector, immediate) - shift left immediate
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  *
  * Each element is shifted left by the immediate value.
  */
-.gadget shl_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f       // rd
-    ubfx x10, x8, #8, #5    // rn
-    ubfx x11, x8, #16, #8   // shift amount
-    ubfx x12, x8, #24, #4   // esize (0=8, 1=16, 2=32, 3=64)
-    ubfx x17, x8, #28, #1   // Q
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14       // &Vd
-    lsl x15, x10, #4
-    add x15, x13, x15       // &Vn
-
-    // Load source
-    ldr q0, [x15]
-
-    // Dispatch based on element size
-    cmp x12, #3
-    b.eq .Lshl_imm_64
-    cmp x12, #2
-    b.eq .Lshl_imm_32
-    cmp x12, #1
-    b.eq .Lshl_imm_16
-    b .Lshl_imm_8
-
-.Lshl_imm_8:
-    // Use a jump table for 8-bit SHL (0-7 shift values)
-    adr x3, .Lshl8_table
-    and x19, x11, #7        // shift & 7
-    add x3, x3, x19, lsl #3
-    br x3
-    .align 3
-.Lshl8_table:
-    shl v0.16b, v0.16b, #0
-    b .Lshl_store
-    shl v0.16b, v0.16b, #1
-    b .Lshl_store
-    shl v0.16b, v0.16b, #2
-    b .Lshl_store
-    shl v0.16b, v0.16b, #3
-    b .Lshl_store
-    shl v0.16b, v0.16b, #4
-    b .Lshl_store
-    shl v0.16b, v0.16b, #5
-    b .Lshl_store
-    shl v0.16b, v0.16b, #6
-    b .Lshl_store
-    shl v0.16b, v0.16b, #7
-    b .Lshl_store
-
-.Lshl_imm_16:
-    adr x3, .Lshl16_table
-    and x19, x11, #15
-    add x3, x3, x19, lsl #3
-    br x3
-    .align 3
-.Lshl16_table:
-    shl v0.8h, v0.8h, #0
-    b .Lshl_store
-    shl v0.8h, v0.8h, #1
-    b .Lshl_store
-    shl v0.8h, v0.8h, #2
-    b .Lshl_store
-    shl v0.8h, v0.8h, #3
-    b .Lshl_store
-    shl v0.8h, v0.8h, #4
-    b .Lshl_store
-    shl v0.8h, v0.8h, #5
-    b .Lshl_store
-    shl v0.8h, v0.8h, #6
-    b .Lshl_store
-    shl v0.8h, v0.8h, #7
-    b .Lshl_store
-    shl v0.8h, v0.8h, #8
-    b .Lshl_store
-    shl v0.8h, v0.8h, #9
-    b .Lshl_store
-    shl v0.8h, v0.8h, #10
-    b .Lshl_store
-    shl v0.8h, v0.8h, #11
-    b .Lshl_store
-    shl v0.8h, v0.8h, #12
-    b .Lshl_store
-    shl v0.8h, v0.8h, #13
-    b .Lshl_store
-    shl v0.8h, v0.8h, #14
-    b .Lshl_store
-    shl v0.8h, v0.8h, #15
-    b .Lshl_store
-
-.Lshl_imm_32:
-    // For 32-bit elements, use C helper due to many shift values
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14            // save rd ptr
-    mov x20, x11            // save shift
-    mov x21, x17            // save Q
-
-    save_c
-    mov x0, x14             // rd_ptr
-    mov x1, x15             // rn_ptr
-    mov w2, w20             // shift
-    mov w3, #2              // esize (32-bit)
-    mov w4, w21             // Q
-    bl NAME(shl_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
-
-.Lshl_imm_64:
-    // For 64-bit elements, use C helper
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x17
-
-    save_c
-    mov x0, x14
-    mov x1, x15
-    mov w2, w20
-    mov w3, #3              // esize (64-bit)
-    mov w4, w21
-    bl NAME(shl_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
-
-.Lshl_store:
-    cbnz x17, .Lshl_store_16b
-    str d0, [x14]
-    str xzr, [x14, #8]
-    gret
-.Lshl_store_16b:
-    str q0, [x14]
-    gret
+vshift_imm shl_imm_vec, left, ushl, plain
 
 /*
  * USHR (vector, immediate) - unsigned shift right immediate
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  */
-.gadget ushr_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    // Use C helper for all sizes
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14             // rd_ptr
-    mov x1, x15             // rn_ptr
-    mov w2, w20             // shift
-    mov w3, w21             // esize
-    mov w4, w22             // Q
-    bl NAME(ushr_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm ushr_imm_vec, right, ushl, plain
 
 /*
  * SSHR (vector, immediate) - signed shift right immediate
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  */
-.gadget sshr_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    // Use C helper
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14
-    mov x1, x15
-    mov w2, w20
-    mov w3, w21
-    mov w4, w22
-    bl NAME(sshr_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm sshr_imm_vec, right, sshl, plain
 
 /*
  * SRSHR/URSHR/SRSRA/URSRA (vector, immediate) - Rounding shift right (and accumulate)
@@ -9155,8 +8709,7 @@ make_vec_aba uaba, uaba
  */
 .macro make_rounding_shift name, insn_b_8, insn_b_16, insn_h_4, insn_h_8, insn_s_2, insn_s_4, insn_d_2, accumulate=0
 .gadget \name\()_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #8   // shift amount
@@ -9239,8 +8792,7 @@ make_rounding_shift urshr, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v
  */
 .macro make_rounding_sra name, shift_insn_b_8, shift_insn_b_16, shift_insn_h_4, shift_insn_h_8, shift_insn_s_2, shift_insn_s_4, shift_insn_d_2
 .gadget \name\()_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #8   // shift amount
@@ -9318,8 +8870,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Result is stored in scalar register with upper bits cleared.
  */
 .gadget shl_imm_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -9348,8 +8899,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24]
  */
 .gadget ushr_imm_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9372,8 +8922,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24]
  */
 .gadget sshr_imm_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9396,102 +8945,14 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  * rd = rd + (rn >> shift) (unsigned)
  */
-.gadget usra_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    // Use C helper
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14             // rd_ptr
-    mov x1, x15             // rn_ptr
-    mov w2, w20             // shift
-    mov w3, w21             // esize
-    mov w4, w22             // Q
-    bl NAME(usra_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm usra_imm_vec, right, ushl, add
 
 /*
  * SSRA (vector, immediate) - Signed shift right and accumulate
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  * rd = rd + (rn >> shift) (signed)
  */
-.gadget ssra_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    // Use C helper
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14
-    mov x1, x15
-    mov w2, w20
-    mov w3, w21
-    mov w4, w22
-    bl NAME(ssra_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm ssra_imm_vec, right, sshl, add
 
 /*
  * USRA (scalar, immediate) - Unsigned shift right and accumulate (scalar D)
@@ -9499,8 +8960,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * rd = rd + (rn >> shift)
  */
 .gadget usra_imm_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9526,8 +8986,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * rd = rd + (rn >> shift) (signed)
  */
 .gadget ssra_imm_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9551,8 +9010,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget add_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -9574,8 +9032,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sub_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9597,8 +9054,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget ushl_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9618,8 +9074,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget sshl_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9639,8 +9094,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget cmhi_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9660,8 +9114,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget cmhs_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9681,8 +9134,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget cmgt_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9702,8 +9154,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget cmge_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9723,8 +9174,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16]
  */
 .gadget cmeq_scalar_i64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -9745,8 +9195,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Converts signed int in Dn/Sn to FP in Dd/Sd, dividing by 2^fbits
  */
 .gadget scvtf_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -9794,8 +9243,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
  */
 .gadget ucvtf_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9839,8 +9287,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Multiplies FP value by 2^fbits, then converts to signed int (round toward zero)
  */
 .gadget fcvtzs_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9883,8 +9330,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | fbits<<16 | esize<<24]
  */
 .gadget fcvtzu_fixpt_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -9927,100 +9373,14 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  * For each element: rd = (rd & highmask) | (rn >> shift)
  */
-.gadget sri_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14             // rd_ptr
-    mov x1, x15             // rn_ptr
-    mov w2, w20             // shift
-    mov w3, w21             // esize
-    mov w4, w22             // Q
-    bl NAME(sri_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm sri_imm_vec, right, ushl, ins
 
 /*
  * SLI (vector, immediate) - Shift left and insert
  * Code stream: [gadget addr][rd | rn<<8 | shift<<16 | esize<<24 | Q<<28]
  * For each element: rd = (rd & lowmask) | (rn << shift)
  */
-.gadget sli_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
-
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    ubfx x11, x8, #16, #8
-    ubfx x12, x8, #24, #4
-    ubfx x17, x8, #28, #1
-
-    add x13, _cpu, #CPU_fp
-    lsl x14, x9, #4
-    add x14, x13, x14
-    lsl x15, x10, #4
-    add x15, x13, x15
-
-    stp x19, x20, [sp, #-0x60]!
-    stp x21, x22, [sp, #0x10]
-    stp x23, x24, [sp, #0x20]
-    stp x25, x26, [sp, #0x30]
-    stp x27, x28, [sp, #0x40]
-    str lr, [sp, #0x50]
-
-    mov x19, x14
-    mov x20, x11
-    mov x21, x12
-    mov x22, x17
-
-    save_c
-    mov x0, x14             // rd_ptr
-    mov x1, x15             // rn_ptr
-    mov w2, w20             // shift
-    mov w3, w21             // esize
-    mov w4, w22             // Q
-    bl NAME(sli_imm_helper)
-    restore_c
-
-    ldr lr, [sp, #0x50]
-    ldp x27, x28, [sp, #0x40]
-    ldp x25, x26, [sp, #0x30]
-    ldp x23, x24, [sp, #0x20]
-    ldp x21, x22, [sp, #0x10]
-    ldp x19, x20, [sp], #0x60
-    gret
+vshift_imm sli_imm_vec, left, ushl, ins
 
 /*
  * ADDP - Add pairwise
@@ -10064,8 +9424,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * UCVTF Sd, Wn / UCVTF Dd, Xn
  */
 .gadget ucvtf_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
@@ -10073,10 +9432,9 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
     ubfx x12, x8, #18, #1   // sf (0=32-bit, 1=64-bit)
 
     // Load integer value from GPR
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x14, [x13, x10, lsl #3]
+    ldr x14, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x14, #0             // XZR
 2:
@@ -10116,18 +9474,16 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
  * SCVTF - Signed integer to floating-point
  */
 .gadget scvtf_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
     ubfx x11, x8, #16, #2   // type
     ubfx x12, x8, #18, #1   // sf
 
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x14, [x13, x10, lsl #3]
+    ldr x14, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x14, #0
 2:
@@ -10161,8 +9517,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
 // \name: gadget name suffix, \cvt_x_d: 64-bit convert insn, \cvt_w_d: 32-bit convert insn
 .macro make_fcvt_to_int name, cvt_x_d, cvt_w_d, cvt_x_s, cvt_w_s, guest_state=0
 .gadget \name\()_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
     ubfx x11, x8, #16, #2   // type
@@ -10198,8 +9553,7 @@ make_rounding_sra ursra, "urshl v3.8b, v0.8b, v1.8b", "urshl v3.16b, v0.16b, v1.
 .L\name\()_store:
     cmp x9, #31
     b.eq .L\name\()_done
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 .L\name\()_done:
 .if \guest_state
     fp_guest_leave x16, x17, x3, w3
@@ -10228,8 +9582,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Rd = (int)(Fn * 2^fbits) truncated toward zero
  */
 .gadget fcvtzs_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10270,8 +9623,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
 .Lfcvtzs_fg_store:
     cmp x9, #31
     b.eq .Lfcvtzs_fg_done
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 .Lfcvtzs_fg_done:
     gret
 
@@ -10281,8 +9633,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Rd = (uint)(Fn * 2^fbits) truncated toward zero
  */
 .gadget fcvtzu_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10317,8 +9668,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
 .Lfcvtzu_fg_store:
     cmp x9, #31
     b.eq .Lfcvtzu_fg_done
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 .Lfcvtzu_fg_done:
     gret
 
@@ -10328,8 +9678,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = (double)Rn / 2^fbits
  */
 .gadget scvtf_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
@@ -10338,10 +9687,9 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     ubfx x13, x8, #20, #7   // fbits
 
     // Load GPR source
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     b.eq .Lscvtf_fg_zero
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b .Lscvtf_fg_convert
 .Lscvtf_fg_zero:
     mov x15, #0
@@ -10383,8 +9731,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = (double)(uint)Rn / 2^fbits
  */
 .gadget ucvtf_fixpt_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
@@ -10392,10 +9739,9 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     ubfx x12, x8, #18, #2   // sf
     ubfx x13, x8, #20, #7   // fbits
 
-    add x14, _cpu, #CPU_x0
     cmp x10, #31
     b.eq .Lucvtf_fg_zero
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
     b .Lucvtf_fg_convert
 .Lucvtf_fg_zero:
     mov x15, #0
@@ -10435,8 +9781,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget fcvtzs_simd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10484,8 +9829,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget fcvtzu_simd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10532,8 +9876,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget ucvtf_simd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10580,8 +9923,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget scvtf_simd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10627,8 +9969,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18]
  */
 .gadget fmov_gpr_to_fp
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
@@ -10693,17 +10034,15 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Only X registers and Vd.D[1] supported here.
  */
 .gadget fmov_gpr_to_fp_hi
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (gpr)
 
     // Load integer value from GPR
-    add x13, _cpu, #CPU_x0
     cmp x10, #31
     b.eq 1f
-    ldr x14, [x13, x10, lsl #3]
+    ldr x14, [_cpu, x10, lsl #3]
     b 2f
 1:  mov x14, #0
 2:
@@ -10719,8 +10058,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8 | type<<16 | sf<<18]
  */
 .gadget fmov_fp_to_gpr
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10746,8 +10084,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
 .Lfmov_f2g_store:
     cmp x9, #31
     b.eq .Lfmov_f2g_done    // XZR - discard
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 .Lfmov_f2g_done:
     gret
 
@@ -10757,8 +10094,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Only X registers and Vn.D[1] supported here.
  */
 .gadget fmov_fp_to_gpr_hi
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (gpr)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10771,8 +10107,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
 
     cmp x9, #31
     b.eq .Lfmov_f2g_hi_done // XZR - discard
-    add x15, _cpu, #CPU_x0
-    str x14, [x15, x9, lsl #3]
+    str x14, [_cpu, x9, lsl #3]
 .Lfmov_f2g_hi_done:
     gret
 
@@ -10782,8 +10117,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * type: 0=single, 1=double
  */
 .gadget fmov_fp_to_fp
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10822,15 +10156,13 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * ftype: 0=single, 1=double
  */
 .gadget fmov_fp_imm
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x11, x8, #8, #2    // ftype
 
     // Load the 64-bit immediate from code stream
-    ldr x16, [_pc]
-    add _pc, _pc, #8
+    ldr x16, [_pc], #8
 
     // Store to destination FP register
     add x14, _cpu, #CPU_fp
@@ -10856,8 +10188,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * type: 0=single (32-bit), 1=double (64-bit)
  */
 .gadget fcmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn (fp reg)
     ubfx x10, x8, #8, #5    // rm (fp reg)
@@ -10905,8 +10236,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * type: 0=single (32-bit), 1=double (64-bit)
  */
 .gadget fcmp_zero_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rn (fp reg)
     ubfx x11, x8, #16, #2   // type
@@ -10935,8 +10265,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * type: 0=single (32-bit), 1=double (64-bit)
  */
 .gadget fmul_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd (fp reg)
     ubfx x10, x8, #8, #5    // rn (fp reg)
@@ -10978,8 +10307,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     gret
 
 .gadget fdiv_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -11020,8 +10348,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     gret
 
 .gadget fadd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -11135,16 +10462,14 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = Fn * Fm + Fa
  */
 .gadget fmadd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    ldr x13, [_pc]          // ftype
-    add _pc, _pc, #8
+    ldr x13, [_pc], #8          // ftype
 
     // Load operands
     add x14, _cpu, #CPU_fp
@@ -11192,16 +10517,14 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = Fn * Fm - Fa
  */
 .gadget fmsub_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    ldr x13, [_pc]          // ftype
-    add _pc, _pc, #8
+    ldr x13, [_pc], #8          // ftype
 
     // Load operands
     add x14, _cpu, #CPU_fp
@@ -11249,16 +10572,14 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = -(Fn * Fm) - Fa = -(Fn * Fm + Fa)
  */
 .gadget fnmadd_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    ldr x13, [_pc]          // ftype
-    add _pc, _pc, #8
+    ldr x13, [_pc], #8          // ftype
 
     // Load operands
     add x14, _cpu, #CPU_fp
@@ -11306,16 +10627,14 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Computes: Fd = -(Fn * Fm) + Fa = Fa - Fn * Fm
  */
 .gadget fnmsub_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
     ubfx x12, x8, #24, #5   // ra
 
-    ldr x13, [_pc]          // ftype
-    add _pc, _pc, #8
+    ldr x13, [_pc], #8          // ftype
 
     // Load operands
     add x14, _cpu, #CPU_fp
@@ -11358,8 +10677,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     gret
 
 .gadget fsub_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
@@ -11405,8 +10723,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * If cond is false: set NZCV to immediate nzcv value
  */
 .gadget fccmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rn
     ubfx x10, x8, #8, #5    // rm
     ubfx x12, x8, #16, #4   // ftype
@@ -11699,8 +11016,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  *         8=FRINTN, 9=FRINTP, 10=FRINTM, 11=FRINTZ, 12=FRINTA, 14=FRINTX, 15=FRINTI
  */
 .gadget fp_dp1
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #4   // ftype
@@ -11854,8 +11170,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
  * Code stream: [gadget addr][rd | rn<<8]
  */
 .gadget fcvt_h_to_s_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -11874,8 +11189,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
     gret
 
 .gadget fcvt_h_to_d_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -11896,8 +11210,7 @@ make_fcvt_to_int fcvtzu, fcvtzu, fcvtzu, fcvtzu, fcvtzu, 1
 // All have same structure: load Vn and Vm, do op, store to Vd
 .macro make_fp2_scalar name, op_d, op_s
 .gadget \name\()_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -11940,8 +11253,7 @@ make_fp2_scalar fabd, fabd, fabd
  * sz=1: FADDP Dd, Vn.2D  (add two double-precision elements)
  */
 .gadget faddp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // sz (0=single, 1=double)
@@ -11972,8 +11284,7 @@ make_fp2_scalar fabd, fabd, fabd
  * sz=0: FMAXP Sd, Vn.2S, sz=1: FMAXP Dd, Vn.2D
  */
 .gadget fmaxp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // sz
@@ -12002,8 +11313,7 @@ make_fp2_scalar fabd, fabd, fabd
  * sz=0: FMINP Sd, Vn.2S, sz=1: FMINP Dd, Vn.2D
  */
 .gadget fminp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // sz
@@ -12031,8 +11341,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget fmaxnmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // sz
@@ -12060,8 +11369,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Code stream: [gadget addr][rd | rn<<8 | sz<<16]
  */
 .gadget fminnmp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // sz
@@ -12088,8 +11396,7 @@ make_fp2_scalar fabd, fabd, fabd
 // ADDP Dd, Vn.2D: adds two 64-bit elements of Vn, stores in Dd
 // Code stream: [gadget addr][rd | rn<<8]
 .gadget addp_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     add x13, _cpu, #CPU_fp
@@ -12105,26 +11412,24 @@ make_fp2_scalar fabd, fabd, fabd
 
 // UMULH: Xd = (Xn * Xm) >> 64 (unsigned high multiply)
 .gadget umulh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     // Load Rm
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     // Compute: result = (Rn * Rm) >> 64 (high bits)
     umulh x3, x15, x16
@@ -12132,31 +11437,29 @@ make_fp2_scalar fabd, fabd, fabd
     // Store result
     cmp x9, #31
     b.eq 3f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 3:  gret
 
 // SMULH: Xd = (Xn * Xm) >> 64 (signed high multiply)
 .gadget smulh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
 
-    add x14, _cpu, #CPU_x0
 
     // Load Rn
     cmp x10, #31
     mov x15, #0
     b.eq 1f
-    ldr x15, [x14, x10, lsl #3]
+    ldr x15, [_cpu, x10, lsl #3]
 1:
     // Load Rm
     cmp x11, #31
     mov x16, #0
     b.eq 2f
-    ldr x16, [x14, x11, lsl #3]
+    ldr x16, [_cpu, x11, lsl #3]
 2:
     // Compute: result = (Xn * Xm) >> 64 (signed high bits)
     smulh x3, x15, x16
@@ -12164,7 +11467,7 @@ make_fp2_scalar fabd, fabd, fabd
     // Store result
     cmp x9, #31
     b.eq 3f
-    str x3, [x14, x9, lsl #3]
+    str x3, [_cpu, x9, lsl #3]
 3:  gret
 
 /*
@@ -12178,8 +11481,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Q: 0=lower half (SADDW), 1=upper half (SADDW2)
  */
 .gadget saddw_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -12255,8 +11557,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Q: 0=lower half (UADDW), 1=upper half (UADDW2)
  */
 .gadget uaddw_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -12333,8 +11634,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Q: 0=lower half (SSUBW), 1=upper half (SSUBW2)
  */
 .gadget ssubw_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -12411,8 +11711,7 @@ make_fp2_scalar fabd, fabd, fabd
  * Q: 0=lower half (USUBW), 1=upper half (USUBW2)
  */
 .gadget usubw_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
 
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
@@ -12493,160 +11792,140 @@ make_fp2_scalar fabd, fabd, fabd
 // ADD (immediate, 64-bit, no flags, no SP, no LSL#12)
 // Condition: sf=1, S=0, sh=0, rd!=31, rn!=31
 .gadget add_imm_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     add x16, x15, x11
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // SUB (immediate, 64-bit, no flags, no SP, no LSL#12)
 // Condition: sf=1, S=0, sh=0, rd!=31, rn!=31
 .gadget sub_imm_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     sub x16, x15, x11
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // ADD (immediate, 64-bit, no flags, SP source, no LSL#12)
 // Condition: sf=1, S=0, sh=0, rn==31, rd!=31
 // Code stream: [gadget addr][rd | imm12<<16]
 .gadget add_imm_sp_src_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x11, x8, #16, #12      // imm12
     ldr x15, [_cpu, #CPU_sp]     // load SP directly
     add x16, x15, x11
-    add x14, _cpu, #CPU_x0
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // SUB (immediate, 64-bit, no flags, SP source, no LSL#12)
 // Condition: sf=1, S=0, sh=0, rn==31, rd!=31
 .gadget sub_imm_sp_src_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x11, x8, #16, #12
     ldr x15, [_cpu, #CPU_sp]
     sub x16, x15, x11
-    add x14, _cpu, #CPU_x0
-    str x16, [x14, x9, lsl #3]
+    str x16, [_cpu, x9, lsl #3]
     gret
 
 // ADDS (immediate, 64-bit, flag-setting, no SP source, no LSL#12)
 // Condition: sf=1, S=1, sh=0, rn!=31 (rd=31 allowed for CMN)
 .gadget adds_imm_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     adds x16, x15, x11
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
 1:  gret
 
 // SUBS (immediate, 64-bit, flag-setting, no SP source, no LSL#12)
 // Condition: sf=1, S=1, sh=0, rn!=31 (rd=31 allowed for CMP)
 .gadget subs_imm_64
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     subs x16, x15, x11
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
 1:  gret
 
 // ADDS (immediate, 64-bit, flag-setting, LSL#12)
 // Condition: sf=1, S=1, sh=1, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget adds_imm_64_sh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
     lsl x11, x11, #12           // apply LSL#12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     adds x16, x15, x11
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
 1:  gret
 
 // SUBS (immediate, 64-bit, flag-setting, LSL#12)
 // Condition: sf=1, S=1, sh=1, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget subs_imm_64_sh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
     lsl x11, x11, #12           // apply LSL#12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     subs x16, x15, x11
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
 1:  gret
 
 // ADD (immediate, 64-bit, no flags, LSL#12)
 // Condition: sf=1, S=0, sh=1, rd!=31, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget add_imm_64_sh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
     lsl x11, x11, #12           // apply LSL#12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     add x16, x15, x11
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // SUB (immediate, 64-bit, no flags, LSL#12)
 // Condition: sf=1, S=0, sh=1, rd!=31, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget sub_imm_64_sh
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
     lsl x11, x11, #12           // apply LSL#12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     sub x16, x15, x11
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // ============================================================
@@ -12657,136 +11936,120 @@ make_fp2_scalar fabd, fabd, fabd
 // Condition: sf=0, S=0, sh=0, rd!=31, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget add_imm_32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     add w16, w15, w11            // 32-bit add (zero-extends result)
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // SUB (immediate, 32-bit, no flags, no SP, no LSL#12)
 // Condition: sf=0, S=0, sh=0, rd!=31, rn!=31
 // Param: rd | rn<<8 | imm12<<16
 .gadget sub_imm_32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     sub w16, w15, w11            // 32-bit sub (zero-extends result)
-    str x16, [x14, x9, lsl #3]  // Rd
+    str x16, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // ADDS (immediate, 32-bit, flag-setting, no SP source, no LSL#12)
 // Condition: sf=0, S=1, sh=0, rn!=31 (rd=31 allowed for CMN)
 // Param: rd | rn<<8 | imm12<<16
 .gadget adds_imm_32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     adds w16, w15, w11           // 32-bit adds (zero-extends, sets 32-bit flags)
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd (already zero-extended by w-reg op)
+    str x16, [_cpu, x9, lsl #3]  // Rd (already zero-extended by w-reg op)
 1:  gret
 
 // SUBS (immediate, 32-bit, flag-setting, no SP source, no LSL#12)
 // Condition: sf=0, S=1, sh=0, rn!=31 (rd=31 allowed for CMP)
 // Param: rd | rn<<8 | imm12<<16
 .gadget subs_imm_32
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #12      // imm12
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
+    ldr x15, [_cpu, x10, lsl #3] // Rn
     subs w16, w15, w11           // 32-bit subs (zero-extends, sets 32-bit flags)
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x16, [x14, x9, lsl #3]  // Rd (already zero-extended by w-reg op)
+    str x16, [_cpu, x9, lsl #3]  // Rd (already zero-extended by w-reg op)
 1:  gret
 
 // ADDS (register, 64-bit, flag-setting, no shift, no XZR)
 // Condition: sf=1, S=1, imm6=0, rn!=31, rm!=31
 // Param: rd | rn<<8 | rm<<16 (rd=31 allowed for CMN)
 .gadget adds_reg_64_nshift
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
-    ldr x16, [x14, x11, lsl #3] // Rm
+    ldr x15, [_cpu, x10, lsl #3] // Rn
+    ldr x16, [_cpu, x11, lsl #3] // Rm
     adds x3, x15, x16
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x3, [x14, x9, lsl #3]   // Rd
+    str x3, [_cpu, x9, lsl #3]   // Rd
 1:  gret
 
 // SUBS (register, 64-bit, flag-setting, no shift, no XZR)
 // Condition: sf=1, S=1, imm6=0, rn!=31, rm!=31
 // Param: rd | rn<<8 | rm<<16 (rd=31 allowed for CMP)
 .gadget subs_reg_64_nshift
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
-    ldr x16, [x14, x11, lsl #3] // Rm
+    ldr x15, [_cpu, x10, lsl #3] // Rn
+    ldr x16, [_cpu, x11, lsl #3] // Rm
     subs x3, x15, x16
     store_flags
     cmp x9, #31
     b.eq 1f
-    str x3, [x14, x9, lsl #3]   // Rd
+    str x3, [_cpu, x9, lsl #3]   // Rd
 1:  gret
 
 // ADD (register, 64-bit, no flags, no shift, no XZR/SP)
 // Condition: sf=1, S=0, imm6=0, rn!=31, rm!=31, rd!=31
 // Param: rd | rn<<8 | rm<<16
 .gadget add_reg_64_nshift
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
-    ldr x16, [x14, x11, lsl #3] // Rm
+    ldr x15, [_cpu, x10, lsl #3] // Rn
+    ldr x16, [_cpu, x11, lsl #3] // Rm
     add x17, x15, x16
-    str x17, [x14, x9, lsl #3]  // Rd
+    str x17, [_cpu, x9, lsl #3]  // Rd
     gret
 
 // SUB (register, 64-bit, no flags, no shift, no XZR/SP)
 // Condition: sf=1, S=0, imm6=0, rn!=31, rm!=31, rd!=31
 // Param: rd | rn<<8 | rm<<16
 .gadget sub_reg_64_nshift
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3] // Rn
-    ldr x16, [x14, x11, lsl #3] // Rm
+    ldr x15, [_cpu, x10, lsl #3] // Rn
+    ldr x16, [_cpu, x11, lsl #3] // Rm
     sub x17, x15, x16
-    str x17, [x14, x9, lsl #3]  // Rd
+    str x17, [_cpu, x9, lsl #3]  // Rd
     gret
 
 /*
@@ -12802,8 +12065,7 @@ make_fp2_scalar fabd, fabd, fabd
  */
 .macro make_threesame_native name, op, has_d=0
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -12887,8 +12149,7 @@ make_fp2_scalar fabd, fabd, fabd
  */
 .macro make_threesame_accum name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -12950,8 +12211,7 @@ make_threesame_native mul, mul, 0
 
 // Polynomial multiply (B only — special gadget, gen.c validates size=0)
 .gadget pmul_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -13006,8 +12266,7 @@ make_threesame_native uminp, uminp, 0
  */
 .macro make_threesame_native_hs name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -13090,8 +12349,7 @@ make_threesame_accum mls, mls
  */
 .macro make_twomis_native name, op, has_d=1, saturating=0, accumulator=0
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // size
@@ -13219,8 +12477,7 @@ make_twomis_native usqadd, usqadd, 1, 1, 1
  */
 .macro make_shift_imm_saturating name, op
 .gadget \name\()_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #2   // esize
@@ -13283,8 +12540,7 @@ make_shift_imm_saturating uqshl, uqshl
     .endr
 .endm
 .gadget sqshlu_imm_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x12, x8, #16, #2
@@ -13335,8 +12591,7 @@ make_twomis_native cls, cls, 0
  */
 .macro make_byte_vec_unary name, insn
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x17, x8, #16, #1   // Q
@@ -13373,8 +12628,7 @@ make_byte_vec_unary not, not
  */
 .macro make_widening_long name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -13438,8 +12692,7 @@ make_byte_vec_unary not, not
  */
 .macro make_sat_shrn name, sop, n8b, n16b, n4h, n8h, n2s, n4s
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #8   // shift amount
@@ -13501,8 +12754,7 @@ make_byte_vec_unary not, not
 // floating-point state. Vector gadgets above deliberately remain unchanged.
 .macro make_scalar_sat_shrn name, sop, n8b, n4h, n2s
 .gadget \name\()_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #8
@@ -13569,8 +12821,7 @@ make_sat_shrn sqrshrun, srshl, "sqxtun v2.8b, v0.8h", "sqxtun2 v2.16b, v0.8h", "
  */
 .macro elem_setup name
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
@@ -13799,8 +13050,7 @@ elem_fp_accum_op_store fmls_elem, fmls
  */
 .macro scalar_elem_setup name
 .gadget \name\()_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f           // rd
     ubfx x10, x8, #8, #5        // rn
     ubfx x11, x8, #16, #5       // rm
@@ -14036,8 +13286,7 @@ make_widening_long uabdl, uabdl
  */
 .macro make_narrowing_high name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -14111,8 +13360,7 @@ make_narrowing_high rsubhn, rsubhn
  */
 .macro make_widening_accum name, op
 .gadget \name\()_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x11, x8, #16, #5   // rm
@@ -14179,8 +13427,7 @@ make_widening_accum umlsl, umlsl
 
 // CMGT D, D, #0 — each element set to all-ones if > 0, else all-zeros
 .gadget cmgt_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     add x13, _cpu, #CPU_fp
@@ -14196,8 +13443,7 @@ make_widening_accum umlsl, umlsl
 
 // CMGE D, D, #0
 .gadget cmge_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14213,8 +13459,7 @@ make_widening_accum umlsl, umlsl
 
 // CMEQ D, D, #0
 .gadget cmeq_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14230,8 +13475,7 @@ make_widening_accum umlsl, umlsl
 
 // CMLE D, D, #0
 .gadget cmle_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14247,8 +13491,7 @@ make_widening_accum umlsl, umlsl
 
 // CMLT D, D, #0
 .gadget cmlt_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14264,8 +13507,7 @@ make_widening_accum umlsl, umlsl
 
 // ABS D, D — absolute value
 .gadget abs_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14281,8 +13523,7 @@ make_widening_accum umlsl, umlsl
 
 // NEG D, D — negate
 .gadget neg_scalar
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     add x13, _cpu, #CPU_fp
@@ -14307,8 +13548,7 @@ make_widening_accum umlsl, umlsl
 // false, just as in the architectural instruction (no browser-specific path).
 .macro make_fp_scalar_register_compare name, instruction
 .gadget \name
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #5
@@ -14337,8 +13577,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 
 // FCMGT S/D, S/D, #0.0
 .gadget fcmgt_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f       // rd
     ubfx x10, x8, #8, #5    // rn
     ubfx x12, x8, #16, #1   // sz (0=single, 1=double)
@@ -14363,8 +13602,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 
 // FCMGE S/D, S/D, #0.0
 .gadget fcmge_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x12, x8, #16, #1
@@ -14389,8 +13627,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 
 // FCMEQ S/D, S/D, #0.0
 .gadget fcmeq_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x12, x8, #16, #1
@@ -14415,8 +13652,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 
 // FCMLE S/D, S/D, #0.0
 .gadget fcmle_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x12, x8, #16, #1
@@ -14441,8 +13677,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 
 // FCMLT S/D, S/D, #0.0
 .gadget fcmlt_scalar_zero
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #0x1f
     ubfx x10, x8, #8, #5
     ubfx x12, x8, #16, #1
@@ -14470,8 +13705,7 @@ make_fp_scalar_register_compare fcmgt_scalar_register, fcmgt
 // scaling. This preserves native saturating/truncating conversion semantics.
 .macro make_fcvt_fixed_vec name, operation, guest_state=0
 .gadget \name\()_fixed_vec
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     and x9, x8, #31
     ubfx x10, x8, #8, #5
     ubfx x11, x8, #16, #7
@@ -14550,8 +13784,7 @@ make_fcvt_fixed_vec ucvtf, ucvtf, 1
  */
 .macro dp3 name, op, width, shift, flags
 .gadget \name
-    ldr x8, [_pc]
-    add _pc, _pc, #8
+    ldr x8, [_pc], #8
     ubfx x10, x8, #16, #16
     ubfx x11, x8, #32, #16
     ldr x15, [_cpu, x10]

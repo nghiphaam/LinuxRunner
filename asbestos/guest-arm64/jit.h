@@ -69,6 +69,17 @@ static inline struct jit_step jit_step_begin(const struct gen_state *state) {
 void jit_step_end(struct jit_units *units, const struct jit_step *step,
                   const struct gen_state *state, bool more, struct tlb *tlb);
 void jit_block(struct fiber_block *block, struct jit_units *units);
+// Templates (asbestos.c): what a new block still has to be translated from can
+// be copied to another address space's block for the same code.
+bool jit_defers(void);   // new blocks wait for their translation
+size_t jit_pending_size(const struct fiber_block *block);
+void jit_pending_copy(const struct fiber_block *block, void *to);
+void jit_pending_adopt(struct fiber_block *block, void *pending);   // in the block's own allocation
+
+// Tiering: a new block runs as gadgets until it has been entered often enough
+// (gadget_jit_countdown); this translates it then. tlb_entries: x2 of the
+// gadgets, for the address space.
+void jit_tier_up(struct fiber_block *block, void *tlb_entries);
 
 // Per-block state, set up by gen_start().
 void jit_block_init(struct fiber_block *block);
@@ -84,6 +95,7 @@ void jit_asbestos_free(struct asbestos *asbestos);
 // Block chaining (asbestos lock held): patch / restore the direct branch in
 // `from`'s native exit for jump_ip[i]. No-ops for blocks without one.
 void jit_link(struct fiber_block *from, int i, struct fiber_block *to);
+bool jit_links_outlive_blocks(void);
 void jit_unlink(struct fiber_block *from, int i);
 // May jump_ip[i] of `from` be chained to `to`? PIC code branches directly to
 // the successor it was linked to first (an AOT image: when it was recorded),

@@ -5,6 +5,8 @@
 #import "DiagnosticLogTail.h"
 #import "RFBProtocol.h"
 #import "MetalFramebufferView.h"
+#include "SharedScreen.h"
+#include <sys/mman.h>
 #import "AudioBridge.h"
 #import "LinuxRunner-Swift.h"
 #import <GameController/GameController.h>
@@ -914,6 +916,32 @@ static const NSInteger LRDockPortraitOnlyTag=7803;   // DeX, Settings, More, Pow
 // Direct presentation of a GPU-rendered desktop (fs/drm.h).
 struct lr_scanout_frame { uint32_t width, height, damage_x, damage_y, damage_width, damage_height; uint64_t serial; };
 extern int lr_drm_scanout_copy(void *dst, size_t capacity, uint64_t serial, struct lr_scanout_frame *frame);
+// A guest System V shared memory segment, for a read-only mapping (kernel/ipc.h).
+extern int ipc_shm_open_backing(int shmid, size_t *size);
+
+// The software desktop's screen: Xvfb's own framebuffer, mapped read-only (see
+// SharedScreen.h). Owned and used by the presentation queue alone.
+@interface LRSharedScreen : NSObject
+@property (readonly) LRSharedScreenLayout layout;
++ (nullable instancetype)screenForSession:(NSURL *)session;
+- (LRFrameDamage)updateFrame:(uint8_t *)frame width:(uint16_t)width height:(uint16_t)height;
+@end
+@implementation LRSharedScreen {const uint8_t *_base;size_t _size;}
++ (instancetype)screenForSession:(NSURL *)session {
+    NSString *text=[NSString stringWithContentsOfURL:[session URLByAppendingPathComponent:@"shared-screen"] encoding:NSUTF8StringEncoding error:nil];
+    int segment=text.intValue;if(segment<=0)return nil;
+    size_t size=0;int fd=ipc_shm_open_backing(segment,&size);if(fd<0)return nil;
+    void *base=size?mmap(NULL,size,PROT_READ,MAP_SHARED,fd,0):MAP_FAILED;close(fd);
+    if(base==MAP_FAILED)return nil;
+    LRSharedScreen *screen=[self new];screen->_base=base;screen->_size=size;
+    return lr_shared_screen_layout(base,size,&screen->_layout)?screen:nil;   // dealloc unmaps
+}
+- (void)dealloc {if(_base)munmap((void *)_base,_size);}
+- (LRFrameDamage)updateFrame:(uint8_t *)frame width:(uint16_t)width height:(uint16_t)height {
+    return lr_shared_screen_update(frame,_base,&_layout,width,height);
+}
+@end
+
 @interface LRGUIViewController ()
 @property LRFramebufferView *surface;
 @property UILabel *status;
@@ -1976,7 +2004,15 @@ static NSString *DesktopDegradedNotice(NSString *state){
 - (void)stopDirectScanout{
     if(_directScanoutTimer)dispatch_source_cancel(_directScanoutTimer);
     _directScanoutTimer=nil;
-    [_frameLock lock];_directScanoutActive=NO;_client.minimalUpdates=NO;[_frameLock unlock];
+    [_frameLock lock];BOOL was=_directScanoutActive;_directScanoutActive=NO;_client.minimalUpdates=NO;[_frameLock unlock];
+    if(was)[self noteViewerDirect:NO session:_sessionURL];
+}
+// Tells session.sh whether this viewer shows the picture itself, so x11vnc can
+// stop capturing a screen nobody watches (tune_capture).
+- (void)noteViewerDirect:(BOOL)direct session:(NSURL *)session{
+    NSURL *marker=[session URLByAppendingPathComponent:@"viewer-direct"];if(!marker)return;
+    if(direct)[[NSData data] writeToURL:marker atomically:NO];
+    else [NSFileManager.defaultManager removeItemAtURL:marker error:nil];
 }
 - (void)startDirectScanoutForClient:(LRRFBClient *)client{
     [self stopDirectScanout];
@@ -1984,8 +2020,11 @@ static NSString *DesktopDegradedNotice(NSString *state){
     dispatch_source_t timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_queue_create("dev.linuxrunner.direct-scanout",DISPATCH_QUEUE_SERIAL));
     // 120 Hz polling: a new frame costs one copy; an unchanged one costs a lock.
     dispatch_source_set_timer(timer,DISPATCH_TIME_NOW,NSEC_PER_SEC/120,NSEC_PER_MSEC);
-    __weak typeof(self) weak=self;__weak LRRFBClient *thisClient=client;
+    __weak typeof(self) weak=self;__weak LRRFBClient *thisClient=client;__weak dispatch_source_t weakTimer=timer;
     __block NSMutableData *buffer=[NSMutableData dataWithLength:1920*1080*4];__block uint64_t serial=0;
+    // Software desktops publish Xvfb's shared screen instead of a GPU scanout.
+    NSURL *session=_sessionURL;__block LRSharedScreen *shared=nil;__block NSMutableData *sharedFrame=nil;
+    __block unsigned ticks=0,quietTicks=0;__block uint16_t sharedWidth=0,sharedHeight=0;
     dispatch_source_set_event_handler(timer,^{
         typeof(self) self=weak;if(!self||self.client!=thisClient)return;
         if(self.appInBackground)return;   // nothing is shown; the return refreshes the whole frame
@@ -1995,6 +2034,33 @@ static NSString *DesktopDegradedNotice(NSString *state){
         // waiting for the next change, which never comes on an idle desktop.
         BOOL forceFull=self.directScanoutForceFull;
         int result=lr_drm_scanout_copy(buffer.mutableBytes,buffer.length,forceFull?0:serial,&frame);
+        if(result==1)shared=nil;   // a compositor drives the virtual GPU after all
+        else if(!serial&&result!=-28){
+            ticks++;
+            // The session names its screen shortly after the X server started.
+            if(!shared){if(ticks%30)return;shared=[LRSharedScreen screenForSession:session];if(!shared)return;
+                dispatch_source_t source=weakTimer;if(source)dispatch_source_set_timer(source,DISPATCH_TIME_NOW,NSEC_PER_SEC/60,NSEC_PER_MSEC);}
+            // 60 Hz while the picture changes or the user acts, 15 Hz once
+            // both have been still for half a second (a comparison only reads).
+            if(!forceFull&&quietTicks>=30&&thisClient.secondsSinceInput>0.5&&ticks%4)return;
+            uint16_t w,h;[thisClient screenWidth:&w height:&h];
+            LRSharedScreenLayout layout=shared.layout;size_t bytes;
+            if(!lr_rfb_dimensions(w,h,&bytes))return;   // not connected yet
+            if(w>layout.width||h>layout.height){   // the X screen outgrew this segment: show the RFB stream
+                [self.frameLock lock];BOOL was=self.client==thisClient&&self.directScanoutActive;
+                if(was){self.directScanoutActive=NO;thisClient.minimalUpdates=NO;}[self.frameLock unlock];
+                if(was){[self noteViewerDirect:NO session:session];[thisClient requestFullUpdate];}
+                return;
+            }
+            BOOL whole=forceFull||w!=sharedWidth||h!=sharedHeight||!sharedFrame;
+            if(sharedFrame.length!=bytes)sharedFrame=[NSMutableData dataWithLength:bytes];
+            LRFrameDamage damage=[shared updateFrame:sharedFrame.mutableBytes width:w height:h];
+            if(whole){damage=(LRFrameDamage){0,0,w,h};sharedWidth=w;sharedHeight=h;self.directScanoutForceFull=NO;}
+            if(!damage.width||!damage.height){quietTicks++;return;}
+            quietTicks=0;
+            [self publishSharedFrame:sharedFrame width:w height:h damage:damage client:thisClient];
+            return;
+        }
         if(result==-28&&buffer.length<64*1024*1024){buffer.length=buffer.length*2;return;}   // ENOSPC: larger output
         if(result!=1||frame.width>UINT16_MAX||frame.height>UINT16_MAX)return;
         serial=frame.serial;
@@ -2004,7 +2070,8 @@ static NSString *DesktopDegradedNotice(NSString *state){
         [self.frameLock lock];
         if(self.client!=thisClient){[self.frameLock unlock];return;}
         if(!self.directScanoutActive){self.directScanoutActive=YES;thisClient.minimalUpdates=YES;
-            [LRRuntimeBridge logCategory:@"DESKTOP" event:[NSString stringWithFormat:@"direct GPU scanout presentation active %ux%u",frame.width,frame.height]];}
+            [LRRuntimeBridge logCategory:@"DESKTOP" event:[NSString stringWithFormat:@"direct GPU scanout presentation active %ux%u",frame.width,frame.height]];
+            [self noteViewerDirect:YES session:session];}
         BOOL sameSize=self.pendingWidth==frame.width&&self.pendingHeight==frame.height;
         if(!sameSize)damage=(LRFrameDamage){0,0,(uint16_t)frame.width,(uint16_t)frame.height};
         else if(self.presentationPending)damage=lr_damage_union(self.pendingDamage,damage);
@@ -2014,6 +2081,28 @@ static NSString *DesktopDegradedNotice(NSString *state){
         if(schedule)dispatch_async(dispatch_get_main_queue(),^{typeof(self) self=weak;if(self&&self.client==thisClient)[self drainFrameForClient:thisClient];});
     });
     _directScanoutTimer=timer;dispatch_resume(timer);
+}
+// Hands the changed part of the shared screen to the presenter. Same rules as
+// an RFB patch, so skipped presentations keep their damage.
+- (void)publishSharedFrame:(NSData *)frame width:(uint16_t)w height:(uint16_t)h damage:(LRFrameDamage)damage client:(LRRFBClient *)client {
+    if(!client)return;
+    [_frameLock lock];
+    if(_client!=client){[_frameLock unlock];return;}
+    if(!_directScanoutActive){_directScanoutActive=YES;client.minimalUpdates=YES;damage=(LRFrameDamage){0,0,w,h};
+        [LRRuntimeBridge logCategory:@"DESKTOP" event:[NSString stringWithFormat:@"shared screen presentation active %ux%u",w,h]];
+        [self noteViewerDirect:YES session:_sessionURL];}
+    BOOL whole=(!damage.x&&!damage.y&&damage.width==w&&damage.height==h)||!_pendingFrame||_pendingWidth!=w||_pendingHeight!=h;
+    if(whole){_pendingFrame=[frame mutableCopy];_pendingDamage=(LRFrameDamage){0,0,w,h};}
+    else{
+        if(![_pendingFrame isKindOfClass:NSMutableData.class])_pendingFrame=[_pendingFrame mutableCopy];
+        uint8_t *to=((NSMutableData *)_pendingFrame).mutableBytes;const uint8_t *from=frame.bytes;
+        for(size_t y=damage.y;y<(size_t)damage.y+damage.height;y++){size_t at=(y*w+damage.x)*4;memcpy(to+at,from+at,(size_t)damage.width*4);}
+        _pendingDamage=lr_damage_union(_pendingDamage,damage);
+    }
+    _pendingWidth=w;_pendingHeight=h;_pendingFrameReceivedAt=0;_frames++;
+    BOOL schedule=!_presentationPending;_presentationPending=YES;[_frameLock unlock];
+    __weak typeof(self) weak=self;__weak LRRFBClient *weakClient=client;
+    if(schedule)dispatch_async(dispatch_get_main_queue(),^{typeof(self) self=weak;LRRFBClient *client=weakClient;if(self&&client&&self.client==client)[self drainFrameForClient:client];});
 }
 - (void)drainFrameForClient:(LRRFBClient *)client {
     if(!client||_client!=client)return;
@@ -2446,7 +2535,7 @@ static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
     NSString *readiness=LRDiagnosticTailString(LRReadDiagnosticTail([_sessionURL URLByAppendingPathComponent:@"desktop-state"],8192));
     NSString *environment=@"Not reported";
     for(NSString *line in [readiness componentsSeparatedByString:@"\n"])if([line hasPrefix:@"environment="])environment=[line substringFromIndex:12];
-    if([readiness containsString:@"display_server=wayland"] && [state[@"alive"] boolValue])state[@"displayServer"]=@"Wayland / KWin";
+    if([readiness containsString:@"display_server=wayland"] && [state[@"alive"] boolValue])state[@"displayServer"]=[environment isEqual:@"plasma"]?@"Wayland / KWin":[environment isEqual:@"gnome"]?@"Wayland / Mutter":@"Wayland";
     state[@"desktopEnvironment"]=environment;
     state[@"statusDetail"]=_status.text?:@"";
     return state;

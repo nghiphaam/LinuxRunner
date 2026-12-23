@@ -26,6 +26,7 @@ GPL terms. Its preferred source, ABI header and freestanding ARM64 build recipe
 are retained in `GUISupport.bundle/capture-shm-guard.c`, `kernel/capture_shm.h` and
 `scripts/build-capture-shm-guard.sh`, with its binary hash in the guest source map.
 It links no guest libc or third-party runtime.
+The session wait helper (`GUISupport.bundle/session-wait.c`, `scripts/build-session-wait.sh`) is built the same way.
 
 The custom LinuxRunner wallpaper and active icon have retained generation scripts and original SVG geometry. Inherited alternate iSH icons retain their original files. KDE wallpaper and application artwork visible in screenshots belong to their respective projects.
 

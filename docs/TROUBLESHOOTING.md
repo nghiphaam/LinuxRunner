@@ -34,6 +34,12 @@ Only one modifying package operation should run in an environment. If a lock is 
 
 **Alpine:** run diagnosis and dependency checks before managed repair. Repair can run `apk fix`; review the operation. Package availability alone does not establish runtime compatibility.
 
+## The Ubuntu 26.04 Upgrade Failed or Something Broke After It
+
+**Distributions → Ubuntu** offers **Continue Upgrade** when the installation was interrupted, and **Go Back to Ubuntu 24.04** as long as the copy made before the installation is kept. Going back takes effect after closing LinuxRunner in the app switcher and opening it again; it also works when Linux no longer starts. It returns the whole Linux system, home folders included, to the moment before the installation. The upgraded system becomes the kept copy, so files made since are not lost and you can switch again. Imported files in Downloads are shared by both.
+
+The copy grows with the difference between the two systems, to several gigabytes. Delete it on the same screen when everything works.
+
 ## Desktop Installation Problems or Missing Dependencies
 
 Use **Distributions → your distribution → Continue Setup → Install Desktop Components**, or **Desktop → Desktop Settings… → Desktop Session → Install / Repair Desktop Components**. Keep the app open during installation. **Details** and **GUI Logs** show the failing component/package step.
@@ -105,6 +111,16 @@ Open a [GitHub issue](https://github.com/mxhm11cr/LinuxRunner/issues/new/choose)
 ## Hyprland or Wayfire Startup Fails
 
 Hyprland is experimental, Arch-only and requires at least 8 GB RAM; Metal is recommended. If the first launch reports an error, select **Retry** when offered. Check that desktop package installation completed. Save work before stopping/restarting a session; try LinuxRunner Desktop or LXQt if failures persist. Do not remove the root filesystem. Include the selected environment, renderer, memory and first compositor error in the report.
+
+## KDE Plasma or GNOME Has Problems on Wayland
+
+Both start on Wayland. If Wayland cannot start, the X11 session starts instead where the desktop still has one (KDE Plasma on Debian and Ubuntu, GNOME on Ubuntu 24.04 and Zorin OS; GNOME on Ubuntu 26.04 is Wayland only). To always use X11, run this in the terminal as the desktop's user and open the desktop again:
+
+```sh
+mkdir -p ~/.config/linuxrunner && echo x11 > ~/.config/linuxrunner/session-type
+```
+
+Remove the file to return to Wayland. A KDE Plasma installed on Debian before 1.1.4 may lack the Wayland session and then stays on X11; `sudo apt install kwin-wayland xwayland` adds it. KDE Plasma's Wayland session needs a regular Linux user, not root. The right Ctrl key locks the pointer to KDE's screen; press it again to release it.
 
 ## Metal Is Selected but Rendering Is Still Software
 
