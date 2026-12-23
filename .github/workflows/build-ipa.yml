@@ -1,0 +1,259 @@
+# Builds the unsigned IPA on GitHub's Macs with the repository's own scripts.
+#   push to main, pull request   IPA as an artifact of the run
+#   tag v<version>               the same, and a draft release with it
+#   Run workflow (manual)        full or interpreter variant
+# The full variant has JIT and Metal. Its GPU libraries (ANGLE, virglrenderer)
+# take an hour or more to build the first time and are cached after that. Vulkan
+# (KosmicKrisp) is not included: scripts/gpu/build-ios-venus.sh needs a patched
+# Mesa checkout that is not pinned in this repository.
+name: Build IPA
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'assets/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'assets/**']
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: full has JIT and Metal; interpreter is faster to build
+        type: choice
+        options: [full, interpreter]
+        default: full
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}-${{ inputs.variant || 'full' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  XCODE: Xcode_27.2.app        # the SDK of the published releases
+  PYTHON_VERSION: '3.13'
+  PYTHON_TOOLS: meson==1.9.2 pyyaml==6.0.3
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  gpu:
+    name: GPU libraries
+    if: ${{ inputs.variant != 'interpreter' }}
+    runs-on: xcode-27
+    timeout-minutes: 330
+    outputs:
+      key: ${{ steps.cache.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look for cached libraries
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/gpu/iphoneos/lib
+            build/gpu/iphoneos/include
+            build/gpu/iphoneos/REVISIONS
+          key: gpu-iphoneos-${{ env.XCODE }}-${{ hashFiles('scripts/build-gpu-deps.sh', 'scripts/fetch-gpu-deps.sh', 'scripts/gpu/angle-static-archive.py', 'scripts/gpu/libepoxy-ios-process-image.patch', 'scripts/gpu/virglrenderer-angle-zero-border.patch', 'scripts/gpu/virglrenderer-gles-wrap-fallback.patch', 'licenses/gpu-dependencies.json') }}
+          lookup-only: true
+
+      - name: Select Xcode
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: &select-xcode |
+          app="/Applications/$XCODE"
+          if [ ! -d "$app" ]; then
+            app=/Applications/Xcode.app
+            echo "::warning::$XCODE is not on this runner; using its default Xcode"
+          fi
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+
+      - name: Make room
+        if: steps.cache.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          selected=$(cd "$DEVELOPER_DIR/../.." && pwd -P)
+          for app in /Applications/Xcode_*.app; do
+            if [ -L "$app" ] || [ "$(cd "$app" && pwd -P)" = "$selected" ]; then continue; fi
+            free=$(df -g / | awk 'NR == 2 {print $4}')
+            [ "$free" -lt 35 ] || break
+            echo "Removing unused $app from this runner"
+            sudo rm -rf "$app"
+          done
+          df -h /
+
+      - uses: actions/setup-python@v7
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          # shellcheck disable=SC2086
+          python3 -m pip install --disable-pip-version-check $PYTHON_TOOLS
+
+      - name: Fetch sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          echo "GPU_DEPS=$RUNNER_TEMP/gpu-deps" >> "$GITHUB_ENV"
+          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+          GPU_DEPS="$RUNNER_TEMP/gpu-deps" scripts/fetch-gpu-deps.sh
+          df -h /
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/build-gpu-deps.sh iphoneos
+
+      - name: Keep the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/gpu/iphoneos/lib
+            build/gpu/iphoneos/include
+            build/gpu/iphoneos/REVISIONS
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  ipa:
+    name: IPA
+    needs: gpu
+    # gpu is skipped for the interpreter variant.
+    if: ${{ !cancelled() && (needs.gpu.result == 'success' || needs.gpu.result == 'skipped') }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      LINUXRUNNER_JIT: ${{ needs.gpu.result == 'success' && 'YES' || 'NO' }}
+      LINUXRUNNER_VIRGL: ${{ needs.gpu.result == 'success' && 'YES' || 'NO' }}
+    outputs:
+      artifact: ${{ steps.version.outputs.artifact }}
+      title: ${{ steps.version.outputs.title }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version
+        id: version
+        run: |
+          setting() { sed -n "s/^$1 = *//p" app/AppARM64.xcconfig; }
+          version=$(setting MARKETING_VERSION) build=$(setting CURRENT_PROJECT_VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match MARKETING_VERSION $version in app/AppARM64.xcconfig"; exit 1
+          fi
+          artifact="LinuxRunner-$version-build$build"
+          [ "$LINUXRUNNER_JIT" = YES ] || artifact="$artifact-interpreter"
+          echo "ARTIFACT_NAME=$artifact" >> "$GITHUB_ENV"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+          echo "title=LinuxRunner $version — Build $build" >> "$GITHUB_OUTPUT"
+
+      - name: Select Xcode
+        run: *select-xcode
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install tools
+        # lld links the guest vDSO; Rust builds the on-device pairing library.
+        run: |
+          # shellcheck disable=SC2086
+          python3 -m pip install --disable-pip-version-check $PYTHON_TOOLS
+          brew install lld
+          rustup target add aarch64-apple-ios
+
+      - name: Fetch pinned sources
+        run: scripts/fetch-submodules.sh
+
+      - name: Restore GPU libraries
+        if: env.LINUXRUNNER_VIRGL == 'YES'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/gpu/iphoneos/lib
+            build/gpu/iphoneos/include
+            build/gpu/iphoneos/REVISIONS
+          key: ${{ needs.gpu.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Build
+        run: scripts/build-ipa.sh --unsigned
+
+      - name: Verify
+        env:
+          LINUXRUNNER_VERIFY_SOURCE_TREE: ${{ github.workspace }}
+          LINUXRUNNER_EXPECTED_SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          python3 scripts/verify-ipa.py build/releases
+          {
+            echo "### $ARTIFACT_NAME.ipa"
+            echo "Unsigned. JIT: $LINUXRUNNER_JIT, Metal: $LINUXRUNNER_VIRGL, Vulkan: NO"
+            echo '```'; cat "build/releases/$ARTIFACT_NAME.ipa.sha256"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the first errors
+        if: failure()
+        run: |
+          if [ -f build/releases/archive.log ]; then
+            grep -nE '(error|fatal error|ERROR):|FAILED:' build/releases/archive.log | head -n 40 || tail -n 60 build/releases/archive.log
+          fi
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: |
+            build/releases/${{ env.ARTIFACT_NAME }}.ipa
+            build/releases/${{ env.ARTIFACT_NAME }}.ipa.sha256
+            build/releases/SIGNING-STATUS.txt
+            build/releases/source-revision.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload logs and symbols
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME || 'build' }}-logs
+          path: |
+            build/releases/*.log
+            build/releases/*.json
+            build/releases/*.xcarchive/dSYMs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    name: Draft release
+    needs: ipa
+    if: ${{ !cancelled() && needs.ipa.result == 'success' && github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      TITLE: ${{ needs.ipa.outputs.title }}
+      ARTIFACT_NAME: ${{ needs.ipa.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.ipa.outputs.artifact }}
+          path: release
+
+      - name: Create the draft
+        # Nothing is published: check the draft on the Releases page first.
+        run: |
+          (cd release && sha256sum --check "$ARTIFACT_NAME.ipa.sha256")
+          files=("release/$ARTIFACT_NAME.ipa" "release/$ARTIFACT_NAME.ipa.sha256")
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}"   # never replaces an existing file
+          else
+            notes="docs/releases/$TAG.md"
+            [ -f "$notes" ] || { notes=$(mktemp); echo "$TITLE" > "$notes"; }
+            gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "$TITLE" --notes-file "$notes"
+          fi

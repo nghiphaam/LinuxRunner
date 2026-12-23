@@ -7,6 +7,7 @@ User-visible changes follow Added / Changed / Fixed / Known Issues.
 ### Added
 - KDE Plasma and GNOME run on Wayland by default: Plasma on Debian and Ubuntu 26.04 (Arch and Fedora already did), GNOME on Ubuntu 26.04, Ubuntu 24.04 and Zorin OS. X11 applications open inside the desktop through Xwayland, and text copies and pastes both ways with iOS. Where the desktop still has an X11 session, it starts by itself if Wayland cannot, and `echo x11 > ~/.config/linuxrunner/session-type` keeps it. Other desktops stay on X11 · Experimental, tested on a PC, not yet on an iPhone.
 - KDE Plasma on Ubuntu 26.04.
+- GitHub Actions workflow that builds and verifies the unsigned IPA, and drafts a release for a version tag. See [docs/BUILDING.md](docs/BUILDING.md#building-on-github).
 - Budgie 10.10 on Ubuntu 26.04 as a Wayland session: this version has no X11 session any more.
 - Upgrade Ubuntu 24.04 LTS to 26.04 LTS in place: Distributions › Ubuntu › Upgrade. Everything is downloaded before anything changes, an interrupted upgrade continues where it stopped, and accounts, files and apps stay.
 - A way back from that upgrade: before installing, a complete copy of Ubuntu 24.04 is kept (on APFS it takes extra space only as the two systems differ). Go Back exchanges the two systems, also after a failed upgrade or when Linux no longer starts; the other one becomes the kept copy, so nothing is lost. The upgrade also refuses to start on a half-installed system, with too little storage or on battery below 50%, and checks at the end that every account is still there.

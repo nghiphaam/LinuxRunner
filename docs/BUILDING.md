@@ -9,7 +9,7 @@ Use macOS with full Xcode and an iPhoneOS SDK, Git, Python 3, Meson, Ninja, CMak
 ```sh
 git clone https://github.com/mxhm11cr/LinuxRunner.git
 cd LinuxRunner
-git submodule update --init --recursive --checkout -- deps/libapps deps/libarchive deps/glslang deps/spirv-cross
+scripts/fetch-submodules.sh
 scripts/bootstrap-macos.sh
 ```
 
@@ -39,24 +39,15 @@ Create a graphics dependency directory outside the repository's source files, an
 | `angle` | `https://chromium.googlesource.com/angle/angle` | `feebf60fe088ccec3a26a7419d6ac68edf542c7a` |
 | `depot_tools` | `https://chromium.googlesource.com/chromium/tools/depot_tools.git` | `a20039648c0de69d8156906b18052bd47e9bf230` |
 
-For fresh checkouts, prepare the dependencies with the recorded revisions. These commands download substantial additional build inputs:
+For fresh checkouts, fetch them at these revisions (about 6 GB of additional build inputs):
 
 ```sh
-mkdir -p ../linuxrunner-gpu-deps
-export GPU_DEPS="$(cd ../linuxrunner-gpu-deps && pwd)"
-git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git "$GPU_DEPS/depot_tools"
-git -C "$GPU_DEPS/depot_tools" checkout --detach a20039648c0de69d8156906b18052bd47e9bf230
+export GPU_DEPS="$(cd .. && pwd)/linuxrunner-gpu-deps"
+scripts/fetch-gpu-deps.sh
 export PATH="$GPU_DEPS/depot_tools:$PATH"
-git clone https://gitlab.freedesktop.org/virgl/virglrenderer.git "$GPU_DEPS/virglrenderer"
-git -C "$GPU_DEPS/virglrenderer" checkout --detach e0a1caf3b147bb26dfe524dbb85ded1177e7e49e
-git clone https://github.com/anholt/libepoxy.git "$GPU_DEPS/libepoxy"
-git -C "$GPU_DEPS/libepoxy" checkout --detach d1f952c4565c389d82fd1657153e84e050f35b27
-git clone https://chromium.googlesource.com/angle/angle "$GPU_DEPS/angle"
-git -C "$GPU_DEPS/angle" checkout --detach feebf60fe088ccec3a26a7419d6ac68edf542c7a
-(cd "$GPU_DEPS/angle" && python3 scripts/bootstrap.py && gclient sync)
 ```
 
-The bootstrap creates ANGLE's gclient configuration; sync resolves the pinned checkout's DEPS and tools. Follow the retained ANGLE `doc/DevSetup.md` for platform prerequisites. Do not substitute current dependency revisions.
+The script leaves out ANGLE's OpenCL, WebGPU and conformance-test sources, which this Metal-only build does not compile. Follow the retained ANGLE `doc/DevSetup.md` for platform prerequisites. Do not substitute current dependency revisions.
 
 After preparing those source checkouts, from the LinuxRunner repository root:
 
@@ -87,6 +78,18 @@ Default output is `build/releases/LinuxRunner.ipa` with the retained archive, sy
 Unsigned mode adds an ad-hoc signature without Apple provisioning. A compatible installation method must provide device authorization. For your own signing, configure an Apple team in Xcode and use `TEAM_ID=YOUR_TEAM_ID scripts/build-ipa.sh`, adding the variant variables above if desired. Never commit certificates, keys or provisioning profiles. Optional App Group access uses `group.dev.linuxrunner.app`; a private-container fallback exists.
 
 Alpine 3.24.2 is checksum-pinned. `ROOTFS_CACHE` can provide the cached archive; validation still applies. `verify-ipa.py` checks package identity, rootfs hash, the generated GUI resource manifest, source fingerprint, device Mach-O dependencies, IPA/archive identity and matching symbols. Set `LINUXRUNNER_VERIFY_SOURCE_TREE` and `LINUXRUNNER_EXPECTED_SOURCE_COMMIT` when checking a retained artifact against its source.
+
+## Building on GitHub
+
+The **Build IPA** workflow (`.github/workflows/build-ipa.yml`) runs these same scripts on GitHub's `xcode-27` runner and verifies the result:
+
+| Trigger | Result |
+| --- | --- |
+| Push to `main`/`master`, or a pull request | Unsigned IPA under the run's **Artifacts** |
+| Tag `v<version>` equal to `MARKETING_VERSION` | The same, and a draft release for you to check and publish |
+| **Actions → Build IPA → Run workflow** | The full variant (JIT and Metal) or the interpreter variant |
+
+The first full build compiles ANGLE and can take several hours in total; the result is cached until its inputs change or GitHub drops an unused cache. These IPAs have no Vulkan: the patched Mesa revision that `scripts/gpu/build-ios-venus.sh` needs is not recorded in the repository. No Apple account or secret is used. In private repositories macOS minutes are billed.
 
 ## Guest Helpers and Runtime Tests
 
