@@ -3,7 +3,8 @@
 #   tag v<version>               the same, and a draft release with it
 #   Run workflow (manual)        full or interpreter variant
 # The full variant has JIT and Metal. Its GPU libraries (ANGLE, virglrenderer)
-# take an hour or more to build the first time and are cached after that. Vulkan
+# take an hour or more to build the first time and are cached after that. When
+# GitHub has no Mac for a run, retry-build-ipa.yml asks again. Vulkan
 # (KosmicKrisp) is not included: scripts/gpu/build-ios-venus.sh needs a patched
 # Mesa checkout that is not pinned in this repository.
 name: Build IPA
@@ -38,95 +39,14 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: '1'
 
 jobs:
-  gpu:
-    name: GPU libraries
-    if: ${{ inputs.variant != 'interpreter' }}
-    runs-on: xcode-27
-    timeout-minutes: 330
-    outputs:
-      key: ${{ steps.cache.outputs.cache-primary-key }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Look for cached libraries
-        id: cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            build/gpu/iphoneos/lib
-            build/gpu/iphoneos/include
-            build/gpu/iphoneos/REVISIONS
-          key: gpu-iphoneos-${{ env.XCODE }}-${{ hashFiles('scripts/build-gpu-deps.sh', 'scripts/fetch-gpu-deps.sh', 'scripts/gpu/angle-static-archive.py', 'scripts/gpu/libepoxy-ios-process-image.patch', 'scripts/gpu/virglrenderer-angle-zero-border.patch', 'scripts/gpu/virglrenderer-gles-wrap-fallback.patch', 'licenses/gpu-dependencies.json') }}
-          lookup-only: true
-
-      - name: Select Xcode
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: &select-xcode |
-          app="/Applications/$XCODE"
-          if [ ! -d "$app" ]; then
-            app=/Applications/Xcode.app
-            echo "::warning::$XCODE is not on this runner; using its default Xcode"
-          fi
-          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
-
-      - name: Make room
-        if: steps.cache.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
-        run: |
-          df -h /
-          selected=$(cd "$DEVELOPER_DIR/../.." && pwd -P)
-          for app in /Applications/Xcode_*.app; do
-            if [ -L "$app" ] || [ "$(cd "$app" && pwd -P)" = "$selected" ]; then continue; fi
-            free=$(df -g / | awk 'NR == 2 {print $4}')
-            [ "$free" -lt 35 ] || break
-            echo "Removing unused $app from this runner"
-            sudo rm -rf "$app"
-          done
-          df -h /
-
-      - uses: actions/setup-python@v7
-        if: steps.cache.outputs.cache-hit != 'true'
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install tools
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          # shellcheck disable=SC2086
-          python3 -m pip install --disable-pip-version-check $PYTHON_TOOLS
-
-      - name: Fetch sources
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          echo "GPU_DEPS=$RUNNER_TEMP/gpu-deps" >> "$GITHUB_ENV"
-          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
-          GPU_DEPS="$RUNNER_TEMP/gpu-deps" scripts/fetch-gpu-deps.sh
-          df -h /
-
-      - name: Build
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: scripts/build-gpu-deps.sh iphoneos
-
-      - name: Keep the libraries
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            build/gpu/iphoneos/lib
-            build/gpu/iphoneos/include
-            build/gpu/iphoneos/REVISIONS
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
+  # One job on purpose: GitHub is short of Macs, so ask for one of them once.
   ipa:
     name: IPA
-    needs: gpu
-    # gpu is skipped for the interpreter variant.
-    if: ${{ !cancelled() && (needs.gpu.result == 'success' || needs.gpu.result == 'skipped') }}
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 350
     env:
-      LINUXRUNNER_JIT: ${{ needs.gpu.result == 'success' && 'YES' || 'NO' }}
-      LINUXRUNNER_VIRGL: ${{ needs.gpu.result == 'success' && 'YES' || 'NO' }}
+      LINUXRUNNER_JIT: ${{ inputs.variant == 'interpreter' && 'NO' || 'YES' }}
+      LINUXRUNNER_VIRGL: ${{ inputs.variant == 'interpreter' && 'NO' || 'YES' }}
     outputs:
       artifact: ${{ steps.version.outputs.artifact }}
       title: ${{ steps.version.outputs.title }}
@@ -148,7 +68,14 @@ jobs:
           echo "title=LinuxRunner $version — Build $build" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode
-        run: *select-xcode
+        run: |
+          app="/Applications/$XCODE"
+          if [ ! -d "$app" ]; then
+            app=/Applications/Xcode.app
+            echo "::warning::$XCODE is not on this runner; using its default Xcode"
+          fi
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
 
       - uses: actions/setup-python@v7
         with:
@@ -166,6 +93,7 @@ jobs:
         run: scripts/fetch-submodules.sh
 
       - name: Restore GPU libraries
+        id: gpu
         if: env.LINUXRUNNER_VIRGL == 'YES'
         uses: actions/cache/restore@v6
         with:
@@ -173,10 +101,45 @@ jobs:
             build/gpu/iphoneos/lib
             build/gpu/iphoneos/include
             build/gpu/iphoneos/REVISIONS
-          key: ${{ needs.gpu.outputs.key }}
-          fail-on-cache-miss: true
+          key: gpu-iphoneos-${{ env.XCODE }}-${{ hashFiles('scripts/build-gpu-deps.sh', 'scripts/fetch-gpu-deps.sh', 'scripts/gpu/angle-static-archive.py', 'scripts/gpu/libepoxy-ios-process-image.patch', 'scripts/gpu/virglrenderer-angle-zero-border.patch', 'scripts/gpu/virglrenderer-gles-wrap-fallback.patch', 'licenses/gpu-dependencies.json') }}
 
-      - name: Build
+      - name: Make room for the GPU sources
+        if: env.LINUXRUNNER_VIRGL == 'YES' && steps.gpu.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          selected=$(cd "$DEVELOPER_DIR/../.." && pwd -P)
+          for app in /Applications/Xcode_*.app; do
+            if [ -L "$app" ] || [ "$(cd "$app" && pwd -P)" = "$selected" ]; then continue; fi
+            free=$(df -g / | awk 'NR == 2 {print $4}')
+            [ "$free" -lt 35 ] || break
+            echo "Removing unused $app from this runner"
+            sudo rm -rf "$app"
+          done
+          df -h /
+
+      - name: Fetch GPU sources
+        if: env.LINUXRUNNER_VIRGL == 'YES' && steps.gpu.outputs.cache-hit != 'true'
+        run: |
+          echo "GPU_DEPS=$RUNNER_TEMP/gpu-deps" >> "$GITHUB_ENV"
+          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+          GPU_DEPS="$RUNNER_TEMP/gpu-deps" scripts/fetch-gpu-deps.sh
+          df -h /
+
+      - name: Build GPU libraries
+        if: env.LINUXRUNNER_VIRGL == 'YES' && steps.gpu.outputs.cache-hit != 'true'
+        run: scripts/build-gpu-deps.sh iphoneos
+
+      - name: Keep the GPU libraries for later runs
+        if: env.LINUXRUNNER_VIRGL == 'YES' && steps.gpu.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/gpu/iphoneos/lib
+            build/gpu/iphoneos/include
+            build/gpu/iphoneos/REVISIONS
+          key: ${{ steps.gpu.outputs.cache-primary-key }}
+
+      - name: Build the IPA
         run: scripts/build-ipa.sh --unsigned
 
       - name: Verify

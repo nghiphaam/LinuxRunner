@@ -2199,18 +2199,14 @@ fused_addsub_str8_store_base:
     mov _addr, x24
     cbz _tmp, fused_ldr64_cbz_taken
 fused_ldr64_cbz_not_taken:
-    tbnz x26, #63, fused_ldr64_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr64_cbz_nt_unchained
 fused_ldr64_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr64_cbz_taken:
-    tbnz x25, #63, fused_ldr64_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr64_cbz_t_unchained
 fused_ldr64_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2243,18 +2239,14 @@ fused_ldr64_cbz_t_unchained:
     mov _addr, x24
     cbnz _tmp, fused_ldr64_cbnz_taken
 fused_ldr64_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr64_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr64_cbnz_nt_unchained
 fused_ldr64_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr64_cbnz_taken:
-    tbnz x25, #63, fused_ldr64_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr64_cbnz_t_unchained
 fused_ldr64_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2293,18 +2285,14 @@ fused_ldr64_cbnz_t_unchained:
     mov _addr, x24
     cbz _tmp, fused_ldr64_sp_cbz_taken
 fused_ldr64_sp_cbz_not_taken:
-    tbnz x26, #63, fused_ldr64_sp_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr64_sp_cbz_nt_unchained
 fused_ldr64_sp_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr64_sp_cbz_taken:
-    tbnz x25, #63, fused_ldr64_sp_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr64_sp_cbz_t_unchained
 fused_ldr64_sp_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2336,18 +2324,14 @@ fused_ldr64_sp_cbz_t_unchained:
     mov _addr, x24
     cbnz _tmp, fused_ldr64_sp_cbnz_taken
 fused_ldr64_sp_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr64_sp_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr64_sp_cbnz_nt_unchained
 fused_ldr64_sp_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr64_sp_cbnz_taken:
-    tbnz x25, #63, fused_ldr64_sp_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr64_sp_cbnz_t_unchained
 fused_ldr64_sp_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2387,18 +2371,14 @@ fused_ldr64_sp_cbnz_t_unchained:
     mov _addr, x24
     cbz x0, fused_ldr32_cbz_taken
 fused_ldr32_cbz_not_taken:
-    tbnz x26, #63, fused_ldr32_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr32_cbz_nt_unchained
 fused_ldr32_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr32_cbz_taken:
-    tbnz x25, #63, fused_ldr32_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr32_cbz_t_unchained
 fused_ldr32_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2431,18 +2411,14 @@ fused_ldr32_cbz_t_unchained:
     mov _addr, x24
     cbnz x0, fused_ldr32_cbnz_taken
 fused_ldr32_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr32_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr32_cbnz_nt_unchained
 fused_ldr32_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr32_cbnz_taken:
-    tbnz x25, #63, fused_ldr32_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr32_cbnz_t_unchained
 fused_ldr32_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2489,18 +2465,14 @@ fused_ldr32_sx_cbz_have_base:
     mov _addr, x24
     cbz _tmp, fused_ldr32_sx_cbz_taken
 fused_ldr32_sx_cbz_not_taken:
-    tbnz x26, #63, fused_ldr32_sx_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr32_sx_cbz_nt_unchained
 fused_ldr32_sx_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr32_sx_cbz_taken:
-    tbnz x25, #63, fused_ldr32_sx_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr32_sx_cbz_t_unchained
 fused_ldr32_sx_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2540,18 +2512,14 @@ fused_ldr32_sx_cbnz_have_base:
     mov _addr, x24
     cbnz _tmp, fused_ldr32_sx_cbnz_taken
 fused_ldr32_sx_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr32_sx_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr32_sx_cbnz_nt_unchained
 fused_ldr32_sx_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr32_sx_cbnz_taken:
-    tbnz x25, #63, fused_ldr32_sx_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr32_sx_cbnz_t_unchained
 fused_ldr32_sx_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2617,18 +2585,14 @@ fused_ldr_sx_cbz_after_load:
     mov _addr, x24
     cbz _tmp, fused_ldr_sx_cbz_taken
 fused_ldr_sx_cbz_not_taken:
-    tbnz x26, #63, fused_ldr_sx_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr_sx_cbz_nt_unchained
 fused_ldr_sx_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr_sx_cbz_taken:
-    tbnz x25, #63, fused_ldr_sx_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr_sx_cbz_t_unchained
 fused_ldr_sx_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2686,18 +2650,14 @@ fused_ldr_sx_cbnz_after_load:
     mov _addr, x24
     cbnz _tmp, fused_ldr_sx_cbnz_taken
 fused_ldr_sx_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr_sx_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr_sx_cbnz_nt_unchained
 fused_ldr_sx_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr_sx_cbnz_taken:
-    tbnz x25, #63, fused_ldr_sx_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr_sx_cbnz_t_unchained
 fused_ldr_sx_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2745,18 +2705,14 @@ fused_ldr16_cbz_have_base:
     mov _addr, x24
     cbz x0, fused_ldr16_cbz_taken
 fused_ldr16_cbz_not_taken:
-    tbnz x26, #63, fused_ldr16_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr16_cbz_nt_unchained
 fused_ldr16_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr16_cbz_taken:
-    tbnz x25, #63, fused_ldr16_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr16_cbz_t_unchained
 fused_ldr16_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2796,18 +2752,14 @@ fused_ldr16_cbnz_have_base:
     mov _addr, x24
     cbnz x0, fused_ldr16_cbnz_taken
 fused_ldr16_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr16_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr16_cbnz_nt_unchained
 fused_ldr16_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr16_cbnz_taken:
-    tbnz x25, #63, fused_ldr16_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr16_cbnz_t_unchained
 fused_ldr16_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2853,18 +2805,14 @@ fused_ldr8_cbz_have_base:
     mov _addr, x24
     cbz x0, fused_ldr8_cbz_taken
 fused_ldr8_cbz_not_taken:
-    tbnz x26, #63, fused_ldr8_cbz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr8_cbz_nt_unchained
 fused_ldr8_cbz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr8_cbz_taken:
-    tbnz x25, #63, fused_ldr8_cbz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr8_cbz_t_unchained
 fused_ldr8_cbz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
@@ -2903,18 +2851,14 @@ fused_ldr8_cbnz_have_base:
     mov _addr, x24
     cbnz x0, fused_ldr8_cbnz_taken
 fused_ldr8_cbnz_not_taken:
-    tbnz x26, #63, fused_ldr8_cbnz_nt_unchained
-    mov _pc, x26
-    b fiber_ret_chain
+    inline_chain x26, fused_ldr8_cbnz_nt_unchained
 fused_ldr8_cbnz_nt_unchained:
     and x11, x26, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]
     mov _pc, x26
     b fiber_ret_chain
 fused_ldr8_cbnz_taken:
-    tbnz x25, #63, fused_ldr8_cbnz_t_unchained
-    mov _pc, x25
-    b fiber_ret_chain
+    inline_chain x25, fused_ldr8_cbnz_t_unchained
 fused_ldr8_cbnz_t_unchained:
     and x11, x25, #0xffffffffffff
     str x11, [_cpu, #CPU_pc]

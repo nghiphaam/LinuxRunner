@@ -98,6 +98,50 @@ _addr   .req x7    // Changed from x3/x4 to x7 to avoid conflict with guest low 
 .endm
 
 /*
+ * Go to a branch target, \reg: a chained block's code, or a fake ip (bit 63)
+ * that sends the thread to the dispatcher through \unchained_label.
+ */
+.macro inline_chain reg, unchained_label
+#ifdef DISABLE_BLOCK_CHAINING
+    // Block chaining disabled — always go through main loop
+    b \unchained_label
+#else
+    tbnz \reg, #63, \unchained_label
+    // Chained fast path — poke check + periodic timer. The guest PC is only
+    // stored when this leaves the chain: a gadget that needs it brings its own.
+    // Increment cycle counter; exit to main loop every 1024 cycles for timer check
+    add _cycle_w, _cycle_w, #1
+    tst _cycle_w, #0x3ff
+    b.eq 7778f
+    // Check poke flag
+    ldr x8, [_cpu, #CPU_poked_ptr]
+    ldrb w8, [x8]
+    cbnz w8, 7778f
+    sub x8, \reg, #FIBER_BLOCK_code
+    str x8, [_cpu, #LOCAL_last_block]
+    mov _pc, \reg
+    gret
+7778:   // poke or timer — exit to main loop
+    load_block_addr x11, \reg
+    str x11, [_cpu, #CPU_pc]
+    mov _pc, \reg
+    b fiber_ret
+#endif
+.endm
+
+/*
+ * Operand word and next gadget with one load, for gadgets with exactly one
+ * operand word that cannot fault (a fault is attributed by _pc). x14 holds
+ * the next gadget until NEXT.
+ */
+.macro NOPS
+    ldp x8, x14, [_pc], #16
+.endm
+.macro NEXT
+    br x14
+.endm
+
+/*
  * Memory Access Helpers
  *
  * These macros handle TLB lookups and memory access for the guest.

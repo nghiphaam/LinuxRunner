@@ -1,0 +1,65 @@
+# GitHub is often short of Macs: after about 15 minutes without one it cancels
+# the job ("not acquired by Runner of type hosted"), before any step ran. This
+# starts such a Build IPA run again, up to 12 attempts, until a Mac takes it.
+# Real build failures and runs you cancel yourself are left alone.
+name: Retry Build IPA
+
+on:
+  workflow_run:
+    workflows: [Build IPA]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: retry-build-ipa-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Ask for a Mac again
+    if: ${{ github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          MAX_ATTEMPTS: '12'
+          POLL_SECONDS: '60'
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run_id = context.payload.workflow_run.id;
+            const maxAttempts = Number(process.env.MAX_ATTEMPTS);
+            const pause = () => new Promise(done => setTimeout(done, Number(process.env.POLL_SECONDS) * 1000));
+            const jobsOfLatestAttempt = () => github.paginate(github.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id, filter: 'latest', per_page: 100 });
+
+            async function neverStarted(job) {
+              if (!['cancelled', 'failure'].includes(job.conclusion) || job.runner_id || job.steps?.length) return false;
+              const { data } = await github.rest.checks.listAnnotations({ owner, repo, check_run_id: job.id });
+              return data.some(note => /not acquired by Runner/i.test(note.message || ''));
+            }
+
+            let attempt = 0;
+            for (;;) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id });
+              const jobs = await jobsOfLatestAttempt();
+              if (run.run_attempt < attempt || run.status !== 'completed') {
+                if (run.run_attempt >= attempt && jobs.some(job => job.runner_id && job.status === 'in_progress')) {
+                  core.notice(`Attempt ${run.run_attempt} got a Mac.`);
+                  return;
+                }
+                await pause();
+                continue;
+              }
+              let lost;
+              for (const job of jobs) if (await neverStarted(job)) { lost = job; break; }
+              if (!lost) { core.info(`Attempt ${run.run_attempt} ended as ${run.conclusion}; nothing to retry.`); return; }
+              if (run.run_attempt >= maxAttempts) { core.setFailed(`No Mac after ${run.run_attempt} attempts. Start Build IPA again later.`); return; }
+              core.info(`Attempt ${run.run_attempt}: no Mac for "${lost.name}"; asking again.`);
+              await github.rest.actions.reRunJobForWorkflowRun({ owner, repo, job_id: lost.id });
+              attempt = run.run_attempt + 1;
+              await pause();
+            }

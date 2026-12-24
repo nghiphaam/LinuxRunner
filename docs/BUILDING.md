@@ -89,7 +89,7 @@ The **Build IPA** workflow (`.github/workflows/build-ipa.yml`) runs these same s
 | Tag `v<version>` equal to `MARKETING_VERSION` | The same, and a draft release for you to check and publish |
 | **Actions → Build IPA → Run workflow** | The full variant (JIT and Metal) or the interpreter variant |
 
-The first full build compiles ANGLE and can take several hours in total; the result is cached until its inputs change or GitHub drops an unused cache. These IPAs have no Vulkan: the patched Mesa revision that `scripts/gpu/build-ios-venus.sh` needs is not recorded in the repository. No Apple account or secret is used. In private repositories macOS minutes are billed.
+The first full build compiles ANGLE and can take several hours in total; the result is cached until its inputs change or GitHub drops an unused cache. GitHub is often short of Macs and then cancels a run after about 15 minutes, before its first step, with "The job was not acquired by Runner of type hosted"; **Retry Build IPA** starts such a run again, up to 12 attempts. These IPAs have no Vulkan: the patched Mesa revision that `scripts/gpu/build-ios-venus.sh` needs is not recorded in the repository. No Apple account or secret is used. In private repositories macOS minutes are billed.
 
 ## Guest Helpers and Runtime Tests
 

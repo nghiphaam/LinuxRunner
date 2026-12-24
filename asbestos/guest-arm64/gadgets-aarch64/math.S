@@ -13784,7 +13784,7 @@ make_fcvt_fixed_vec ucvtf, ucvtf, 1
  */
 .macro dp3 name, op, width, shift, flags
 .gadget \name
-    ldr x8, [_pc], #8
+    NOPS
     ubfx x10, x8, #16, #16
     ubfx x11, x8, #32, #16
     ldr x15, [_cpu, x10]
@@ -13802,7 +13802,7 @@ make_fcvt_fixed_vec ucvtf, ucvtf, 1
 .if \flags
     store_flags
 .endif
-    gret
+    NEXT
 .endm
 
 .irp w, 32, 64

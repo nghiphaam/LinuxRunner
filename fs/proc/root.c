@@ -40,13 +40,21 @@ static int proc_show_stat(struct proc_entry *UNUSED(entry), struct proc_data *bu
     return 0;
 }
 
+dword_t guest_hwcap(void);   // kernel/exec.c
+
 static int proc_show_cpuinfo(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     unsigned cpus = platform_guest_cpu_count();
     for (unsigned i = 0; i < cpus; i++) {
         proc_printf(buf, "processor\t: %u\n", i);
         proc_printf(buf, "BogoMIPS\t: 48.00\n");
-        // Match ARM64 AT_HWCAP: advertise only interpreter capabilities.
-        proc_printf(buf, "Features\t: fp asimd aes\n");
+        // The names of the AT_HWCAP bits a program is given (kernel/exec.c).
+        static const char *const names[] = {"fp", "asimd", NULL, "aes", "pmull", "sha1", "sha2", "crc32"};
+        dword_t hwcap = guest_hwcap();
+        proc_printf(buf, "Features\t:");
+        for (unsigned bit = 0; bit < sizeof(names) / sizeof(names[0]); bit++)
+            if (names[bit] != NULL && (hwcap >> bit & 1))
+                proc_printf(buf, " %s", names[bit]);
+        proc_printf(buf, "\n");
         proc_printf(buf, "CPU implementer\t: 0x00\n");
         proc_printf(buf, "CPU architecture: 8\n");
         proc_printf(buf, "CPU variant\t: 0x0\n");

@@ -2,6 +2,17 @@
 
 User-visible changes follow Added / Changed / Fixed / Known Issues.
 
+## [Unreleased]
+
+### Changed
+- SSH Mode and `ssh`: with JIT, sending files with AES-GCM needs about a quarter of the processor instructions it did, and a third without JIT; ChaCha20 (the default of most clients) 16% and 38% fewer. Logging in needs 24% fewer in both modes. Counted with a real SSH client and the app's sshd in an emulator on a PC, not timed on an iPhone; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md#ssh-and-terminal).
+- Interpreter (no JIT): vector, cryptographic, multiply, bit-field, conditional and indexed load/store instructions run without decoding their operands again. General programs need 9 to 20% fewer processor instructions, typing over SSH 15%, Vim 14%.
+- JIT: polynomial multiplication (PMULL), vector loads and stores with a register offset and LD1-LD4/ST1-ST4 are translated instead of being left to the interpreter.
+- `/proc/cpuinfo` lists the same CPU features as programs are given at start (PMULL, SHA-1, SHA-2 and CRC32 were missing), so programs that read it use the fast code too.
+
+### Fixed
+- Interpreter: CMTST on one 64-bit lane and the scalar shifts SRSHR, URSHR, SRSRA and URSRA ended the program with an illegal instruction.
+
 ## [1.1.4] — 2026-12-23 (Build 920)
 
 ### Added

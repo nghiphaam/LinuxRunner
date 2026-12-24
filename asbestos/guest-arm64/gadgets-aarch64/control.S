@@ -19,44 +19,6 @@
 
 .text
 
-/*
- * Macro: inline_chain reg
- * Inlines the fiber_ret_chain fast path for a chained block pointer in \reg.
- * Avoids the overhead of branching to fiber_ret_chain and its redundant tbnz check.
- *
- * \reg must contain either:
- *   - A chained block->code pointer (bit 63 clear)
- *   - A fake_ip (bit 63 set) — handled by branching to unchained label
- *
- * Uses labels: \@ generates unique labels via local label suffix.
- * CPU_pc is set from block->addr (not truncated pointer).
- */
-.macro inline_chain reg, unchained_label
-#ifdef DISABLE_BLOCK_CHAINING
-    // Block chaining disabled — always go through main loop
-    b \unchained_label
-#else
-    tbnz \reg, #63, \unchained_label
-    // Chained fast path — poke check + periodic timer
-    load_block_addr x11, \reg
-    str x11, [_cpu, #CPU_pc]
-    // Increment cycle counter; exit to main loop every 1024 cycles for timer check
-    add _cycle_w, _cycle_w, #1
-    tst _cycle_w, #0x3ff
-    b.eq 7778f
-    // Check poke flag
-    ldr x8, [_cpu, #CPU_poked_ptr]
-    ldrb w8, [x8]
-    cbnz w8, 7778f
-    sub x8, \reg, #FIBER_BLOCK_code
-    str x8, [_cpu, #LOCAL_last_block]
-    mov _pc, \reg
-    gret
-7778:   // poke or timer — exit to main loop
-    mov _pc, \reg
-    b fiber_ret
-#endif
-.endm
 
 /*
  * Internal continue for future true-superblock segments.

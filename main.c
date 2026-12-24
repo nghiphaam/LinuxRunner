@@ -230,6 +230,7 @@ int main(int argc, char *const argv[]) {
     extern void arm64_internal_continue_set_enabled_from_env(const char *env);
     extern void arm64_internal_continue_taken_set_enabled_from_env(const char *env);
     extern void arm64_memory_pc_fusion_set_enabled_from_env(const char *env);
+    extern void arm64_native_gadgets_set_enabled_from_env(const char *env);
     arm64_fusion_stats_set_enabled_from_env(getenv("ISH_ARM64_FUSION_STATS"));
     arm64_block_stats_set_enabled_from_env(getenv("ISH_ARM64_BLOCK_STATS"));
     arm64_eager_prechain_set_enabled_from_env(getenv("ISH_ARM64_EAGER_PRECHAIN"));
@@ -237,6 +238,7 @@ int main(int argc, char *const argv[]) {
     arm64_internal_continue_set_enabled_from_env(getenv("ISH_ARM64_INTERNAL_CONTINUE"));
     arm64_internal_continue_taken_set_enabled_from_env(getenv("ISH_ARM64_INTERNAL_CONTINUE_TAKEN"));
     arm64_memory_pc_fusion_set_enabled_from_env(getenv("ISH_ARM64_MEMORY_PC_FUSION"));
+    arm64_native_gadgets_set_enabled_from_env(getenv("ISH_NATIVE_GADGETS"));
     extern void arm64_indirect_branch_cache_set_enabled_from_env(const char *env);
     arm64_indirect_branch_cache_set_enabled_from_env(getenv("ISH_INDIRECT_BRANCH_CACHE"));
     extern void guest_profile_init(void);

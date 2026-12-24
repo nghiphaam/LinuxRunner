@@ -32,6 +32,7 @@ static void sys_icache_invalidate(void *start, size_t bytes) {
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include "platform/host_context_aarch64.h"
+#include "asbestos/guest-arm64/native-ops.h"
 #include "asbestos/guest-arm64/jit.h"
 #include "asbestos/guest-arm64/aot.h"
 #include "asbestos/asbestos.h"
@@ -1219,6 +1220,31 @@ static bool emit_simd(struct em *e, uint32_t x) {
         writeback(e, rd);
         return true;
     }
+    if ((x & 0xBFE0FC00u) == 0x0E002C00u) {                                   // smov
+        unsigned imm5 = (x >> 16) & 31, Q = (x >> 30) & 1;
+        if (!(imm5 & (Q ? 7 : 3))) return false;                              // reserved
+        vload(e, VS_N, rn);
+        if (rd == 31) return true;
+        int hd = hreg_def(e, rd);
+        put(e, (x & ~0x3FFu) | (V_N << 5) | (uint32_t) hd);
+        writeback(e, rd);
+        return true;
+    }
+    if ((x & 0xFFFFFC00u) == 0x9EAF0000u) {                                   // fmov vd.d[1], xn
+        vload(e, VS_D, rd);
+        int hn = rn == 31 ? 31 : hreg(e, rn);
+        put(e, 0x9EAF0000u | ((uint32_t) hn << 5) | V_D);
+        vstore(e, VS_D, rd);
+        return true;
+    }
+    if ((x & 0xFFFFFC00u) == 0x9EAE0000u) {                                   // fmov xd, vn.d[1]
+        vload(e, VS_N, rn);
+        if (rd == 31) return true;
+        int hd = hreg_def(e, rd);
+        put(e, 0x9EAE0000u | (V_N << 5) | (uint32_t) hd);
+        writeback(e, rd);
+        return true;
+    }
     if ((x & 0xFFE0FC00u) == 0x4E001C00u) {                                   // ins (general)
         vload(e, VS_D, rd);
         int hn = rn == 31 ? 31 : hreg(e, rn);
@@ -1403,6 +1429,25 @@ static bool emit_simd(struct em *e, uint32_t x) {
         vstore(e, VS_D, rd);
         return true;
     }
+    if ((x & 0xDFC00400u) == 0x5F400400u) {                                   // scalar shift by immediate (D)
+        unsigned op = (x >> 11) & 31, U = (x >> 29) & 1;
+        if (!(op == 0x00 || op == 0x02 || op == 0x04 || op == 0x06 || (op == 0x08 && U) || op == 0x0A)) return false;
+        vload(e, VS_N, rn);
+        vload(e, VS_D, rd);
+        put(e, (x & ~0x3FFu) | ((uint32_t) V_N << 5) | V_D);
+        vstore(e, VS_D, rd);
+        return true;
+    }
+    // Everything else in native-ops.h (PMULL, CLZ, scalar D arithmetic, ...).
+    bool one_source;
+    if (native_op_find(x, &one_source) >= 0) {
+        vload(e, VS_N, rn);
+        if (!one_source) vload(e, VS_M, rm);
+        vload(e, VS_D, rd);
+        put(e, (x & (one_source ? ~0x3FFu : ~0x001F03FFu)) | (one_source ? 0 : (uint32_t) V_M << 16) | ((uint32_t) V_N << 5) | V_D);
+        vstore(e, VS_D, rd);
+        return true;
+    }
     bool three = false, two = false, rd_in = true;
     if ((x & 0x9FF80400u) == 0x0F000400u) {                                   // modified immediate (movi/mvni/orr/bic/fmov)
         // ORR and BIC (cmode x..1 below 12) change Vd, the others replace it.
@@ -1476,8 +1521,62 @@ static void ldst_wb(struct em *e, int gn, int hn, int64_t imm) {
     base_moved(e, gn, hn, imm);
 }
 
-// SIMD & FP loads and stores (b/h/s/d/q, single and pair, no register offset)
+// LD1-LD4/ST1-ST4 (multiple structures), LD1R and LD1/ST1 of one lane: the
+// same instruction on the translated address, through v19-v22.
+static bool emit_ldst_struct(struct em *e, uint32_t x, unsigned spos) {
+    bool single = (x >> 24) & 1, post = (x >> 23) & 1, load = (x >> 22) & 1, Q = (x >> 30) & 1;
+    int rt = x & 31, rn = (x >> 5) & 31, rm = (x >> 16) & 31;
+    unsigned size = (x >> 10) & 3, op = (x >> 12) & 15, n = 1, bytes;
+    bool lane = false;
+    if ((x & 0x00200000u) || (!post && rm)) return false;                     // LD2R.., lanes of 2-4 structures; unallocated
+    if (!single) {
+        switch (op) {
+            case 0x7: n = 1; break;
+            case 0xA: case 0x8: n = 2; break;
+            case 0x6: case 0x4: n = 3; break;
+            case 0x2: case 0x0: n = 4; break;
+            default: return false;
+        }
+        if ((op == 8 || op == 4 || op == 0) && size == 3 && !Q) return false; // LD2-4 .1D: reserved
+        bytes = n * (Q ? 16 : 8);
+    } else if (op == 0xC && load) {                                           // ld1r
+        bytes = 1u << size;
+    } else {                                                                  // ld1/st1 {vt.t}[lane]
+        unsigned o = op >> 1, S = op & 1;
+        lane = true;
+        if (o == 0) bytes = 1;
+        else if (o == 2 && !(size & 1)) bytes = 2;
+        else if (o == 4 && size == 0) bytes = 4;
+        else if (o == 4 && size == 1 && !S) bytes = 8;
+        else return false;
+    }
+    int gn = rn == 31 ? G_SP : rn;
+    int hn = ldst_addr(e, gn, 0, true);
+    int hm = post && rm != 31 ? hreg(e, rm) : -1;
+    tlb_lookup_at(e, bytes, !load, spos, gn, 0);
+    if (!load || lane)
+        for (unsigned i = 0; i < n; i++) vload_list(e, i, (rt + (int) i) & 31);
+    emit_guest_access(e, (x & ~0x009F03FFu) | (T_A << 5) | V_LIST, !load);     // without the writeback
+    if (load)
+        for (unsigned i = 0; i < n; i++) {
+            int v = (rt + (int) i) & 31;
+            vdef(e, VS_D, v);
+            put(e, 0x4EA01C00u | (V_LIST + i) << 16 | (V_LIST + i) << 5 | V_D);   // mov
+            vstore(e, VS_D, v);
+        }
+    if (post && rm == 31) {
+        ldst_wb(e, gn, hn, bytes);
+    } else if (post) {
+        put(e, 0x8B000000u | ((uint32_t) hm << 16) | ((uint32_t) hn << 5) | (uint32_t) hn);   // add xn, xn, xm
+        writeback(e, gn);
+    }
+    return true;
+}
+
+// SIMD & FP loads and stores (b/h/s/d/q, single and pair)
 static bool emit_ldst_fp(struct em *e, uint32_t x, unsigned spos) {
+    if ((x & 0xBE000000u) == 0x0C000000u)
+        return emit_ldst_struct(e, x, spos);
     if ((x & 0x3A000000u) == 0x28000000u) {                                   // pair
         unsigned opc = x >> 30, L = (x >> 22) & 1, idx = (x >> 23) & 3;
         if (opc == 3 || idx == 0) return false;                               // no-allocate pair: rare
@@ -1509,6 +1608,17 @@ static bool emit_ldst_fp(struct em *e, uint32_t x, unsigned spos) {
         if (k == 2) return false;
         imm = sext((x >> 12) & 0x1ff, 9);
         wbmode = k == 1 ? 1 : k == 3 ? 2 : 0;
+    } else if ((x & 0x3B200C00u) == 0x38200800u) {                            // register offset
+        int rm = (x >> 16) & 31;
+        unsigned option = (x >> 13) & 7, S = (x >> 12) & 1;
+        if (!(option & 2)) return false;
+        int hb = hreg(e, rn == 31 ? G_SP : rn), hm = rm == 31 ? 31 : hreg(e, rm);
+        put(e, 0x8B200000u | ((uint32_t) hm << 16) | (option << 13) | ((S ? scale : 0) << 10) | ((uint32_t) hb << 5) | T_A);
+        tlb_lookup(e, 1u << scale, !(opc & 1), spos);
+        if (opc & 1) vdef(e, VS_N, rt); else vload(e, VS_N, rt);
+        emit_guest_access(e, (x & 0xC0C00000u) | 0x3D000000u | (T_A << 5) | V_N, !(opc & 1));
+        if (opc & 1) vstore(e, VS_N, rt);
+        return true;
     } else {
         return false;
     }
@@ -3043,7 +3153,7 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 16   // 13: dirty-only checkpoint stores; 14: ARMv8 crypto instructions translated; 15: new TLB index, registers recovered from the fault context
+#define JIT_CODE_VERSION 17   // 17: PMULL, vector register-offset and structure loads/stores; 13: dirty-only checkpoint stores; 14: ARMv8 crypto instructions translated; 15: new TLB index, registers recovered from the fault context
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache

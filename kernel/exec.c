@@ -22,6 +22,9 @@
 #include "kernel/vdso.h"
 #include "kernel/mm.h"
 #include "kernel/native_offload.h"
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 #if defined(__APPLE__)
 // Declared here: <sys/sysctl.h> pulls in Darwin's <sys/proc.h>, whose P_EXEC
 // would replace the runtime's page flag of the same name (kernel/memory.h).
@@ -44,11 +47,19 @@ static bool host_has(const char *name) {
     int value = 0;
     size_t size = sizeof(value);
     return sysctlbyname(name, &value, &size, NULL, 0) == 0 && value != 0;
+#elif defined(__linux__) && defined(__aarch64__)   // test builds
+    static const struct { const char *name; unsigned bit; } bits[] = {
+        {"hw.optional.armv8_crc32", 7}, {"hw.optional.arm.FEAT_SHA1", 5}, {"hw.optional.arm.FEAT_SHA256", 6},
+    };
+    for (unsigned i = 0; i < sizeof(bits) / sizeof(*bits); i++)
+        if (strcmp(name, bits[i].name) == 0) return getauxval(AX_HWCAP) >> bits[i].bit & 1;
+    return false;
 #else
     (void) name;
     return false;
 #endif
 }
+dword_t guest_hwcap(void);
 static dword_t guest_hwcap_value;
 static void guest_hwcap_compute(void) {
     guest_hwcap_value = LR_HWCAP_FP | LR_HWCAP_ASIMD | LR_HWCAP_AES | LR_HWCAP_PMULL;
@@ -56,7 +67,7 @@ static void guest_hwcap_compute(void) {
     if (host_has("hw.optional.arm.FEAT_SHA1")) guest_hwcap_value |= LR_HWCAP_SHA1;
     if (host_has("hw.optional.arm.FEAT_SHA256")) guest_hwcap_value |= LR_HWCAP_SHA2;
 }
-static dword_t guest_hwcap(void) {
+dword_t guest_hwcap(void) {   // also /proc/cpuinfo
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, guest_hwcap_compute);
     return guest_hwcap_value;

@@ -28,6 +28,7 @@
 #ifdef ISH_JIT
 #include "asbestos/guest-arm64/jit.h"
 #endif
+#include "asbestos/guest-arm64/native-ops.h"
 #include "emu/arch/arm64/decode.h"
 #include "emu/interrupt.h"
 
@@ -46,6 +47,7 @@ static bool arm64_internal_continue_taken_enabled;
 // Set only during host startup, before any threads or decoded blocks exist.
 // The original gadget stream remains available for fault/performance A/B gates.
 static bool arm64_memory_pc_fusion_enabled = true;
+static bool native_gadgets_enabled = true;   // gadgets-aarch64/native.S
 static uint64_t arm64_fusion_cmp_bcond_count;
 static uint64_t arm64_fusion_subs_bcond_count;
 static uint64_t arm64_fusion_adrp_add_count;
@@ -145,6 +147,10 @@ void arm64_internal_continue_taken_set_enabled_from_env(const char *env) {
 
 void arm64_memory_pc_fusion_set_enabled_from_env(const char *env) {
     arm64_memory_pc_fusion_enabled = env == NULL || strcmp(env, "0") != 0;
+}
+
+void arm64_native_gadgets_set_enabled_from_env(const char *env) {
+    native_gadgets_enabled = env == NULL || strcmp(env, "0") != 0;
 }
 
 bool arm64_memory_pc_fusion_is_enabled(void) {
@@ -1008,6 +1014,259 @@ static void gen_dp3(struct gen_state *state, void *gadget, uint32_t rd, uint32_t
     gen(state, dp3_reg_off(rd, true) | (dp3_reg_off(rn, false) << 16) | (dp3_reg_off(rm, false) << 32) | ((uint64_t) amount << 48));
 }
 _Static_assert(sizeof(struct fiber_frame) - sizeof(((struct fiber_frame *) 0)->ret_cache) < 0x10000, "dp3 operand offsets are 16-bit");
+/*
+ * Gadgets of gadgets-aarch64/native.S: integer vector and crypto instructions
+ * run as themselves, and multiplies, rotates and indexed loads without
+ * run-time decoding. fast_* return false for everything they do not know,
+ * reserved encodings included, which then takes the older decoder below.
+ * ISH_NATIVE_GADGETS=0 turns them off (comparison tests).
+ */
+#define VEC(kind, op) extern void gadget_v_##op(void);
+#include "gadgets-aarch64/native-ops.h"
+#undef VEC
+static void (*const vec_native[])(void) = {   // as native_ops
+#define VEC(kind, op) gadget_v_##op,
+#include "gadgets-aarch64/native-ops.h"
+#undef VEC
+};
+#define VEC(kind, op)
+#define VSTRUCT(n, bits, load, op) extern void gadget_vs_##op(void), gadget_vs_##op##_p(void);
+#include "gadgets-aarch64/native-ops.h"
+#undef VSTRUCT
+static const struct { uint32_t op; uint8_t regs, bytes; void (*gadget[2])(void); } vec_struct[] = {   // sorted by op; [post-index]
+#define VSTRUCT(n, bits, load, op) {0x##op, n, bits / 8, {gadget_vs_##op, gadget_vs_##op##_p}},
+#include "gadgets-aarch64/native-ops.h"
+#undef VSTRUCT
+};
+#undef VEC
+#define NATIVE_SHIFT_STRIDE 32   // native.S
+#define NATIVE_EXT_STRIDE 64
+extern char gadget_vsh_sshr[], gadget_vsh_ushr[], gadget_vsh_ssra[], gadget_vsh_usra[], gadget_vsh_shl[], gadget_vsh_sri[],
+    gadget_vsh_sli[], gadget_vsh_sshr_d[], gadget_vsh_ushr_d[], gadget_vsh_shl_d[], gadget_vsh_sshll[], gadget_vsh_ushll[],
+    gadget_vsh_sshll2[], gadget_vsh_ushll2[], gadget_vsh_shrn[], gadget_vsh_shrn2[], gadget_vext16[];
+extern char gadget_ssh_sshr[], gadget_ssh_ushr[], gadget_ssh_ssra[], gadget_ssh_usra[], gadget_ssh_srshr[], gadget_ssh_urshr[],
+    gadget_ssh_srsra[], gadget_ssh_ursra[], gadget_ssh_sri[], gadget_ssh_shl[], gadget_ssh_sli[];
+extern void gadget_aes_enc_round(void), gadget_aes_dec_round(void);
+extern void gadget_mul3_mul_32(void), gadget_mul3_mul_64(void), gadget_mul3_madd_32(void), gadget_mul3_madd_64(void),
+    gadget_mul3_msub_32(void), gadget_mul3_msub_64(void), gadget_mul3_smaddl(void), gadget_mul3_smsubl(void),
+    gadget_mul3_umaddl(void), gadget_mul3_umsubl(void), gadget_mul3_smulh(void), gadget_mul3_umulh(void);
+extern void gadget_addi_64(void), gadget_addi_32(void), gadget_movr_64(void), gadget_movr_32(void), gadget_bitf_u(void), gadget_bitf_s64(void),
+    gadget_bitf_s32(void), gadget_bitf_ins_64(void), gadget_bitf_ins_32(void);
+extern void gadget_ror_imm_32(void), gadget_ror_imm_64(void), gadget_extr_imm_32(void), gadget_extr_imm_64(void);
+#define DP3N(op) {(void *) gadget_dp3n_##op##_32, (void *) gadget_dp3n_##op##_64}
+#define DP3N_DECL(op) extern void gadget_dp3n_##op##_32(void), gadget_dp3n_##op##_64(void);
+DP3N_DECL(add) DP3N_DECL(sub) DP3N_DECL(and) DP3N_DECL(bic) DP3N_DECL(orr) DP3N_DECL(orn) DP3N_DECL(eor) DP3N_DECL(eon)
+static void *const dp3n_arith[2][2] = {DP3N(add), DP3N(sub)};   // [op][sf]
+static void *const dp3n_logic[6][2] = {DP3N(and), DP3N(bic), DP3N(orr), DP3N(orn), DP3N(eor), DP3N(eon)};   // [opc<<1 | N][sf]
+// Register-offset loads and stores: [index form][scaled].
+#define LDX_DECL(n) extern void gadget_##n##_lsl_0(void), gadget_##n##_uxtw_0(void), gadget_##n##_sxtw_0(void);
+#define LDX_DECL_S(n) LDX_DECL(n) extern void gadget_##n##_lsl_s(void), gadget_##n##_uxtw_s(void), gadget_##n##_sxtw_s(void);
+#define LDX(n) {{(void *) gadget_##n##_lsl_0, (void *) gadget_##n##_lsl_s}, {(void *) gadget_##n##_uxtw_0, (void *) gadget_##n##_uxtw_s}, \
+                {(void *) gadget_##n##_sxtw_0, (void *) gadget_##n##_sxtw_s}}
+#define LDX_B(n) {{(void *) gadget_##n##_lsl_0, (void *) gadget_##n##_lsl_0}, {(void *) gadget_##n##_uxtw_0, (void *) gadget_##n##_uxtw_0}, \
+                  {(void *) gadget_##n##_sxtw_0, (void *) gadget_##n##_sxtw_0}}   // bytes: S does not shift
+LDX_DECL(ldx_8) LDX_DECL_S(ldx_16) LDX_DECL_S(ldx_32) LDX_DECL_S(ldx_64) LDX_DECL(ldx_8s64) LDX_DECL_S(ldx_16s64) LDX_DECL_S(ldx_32s64)
+LDX_DECL(ldx_8s32) LDX_DECL_S(ldx_16s32) LDX_DECL(ldx_v8) LDX_DECL_S(ldx_v16) LDX_DECL_S(ldx_v32) LDX_DECL_S(ldx_v64) LDX_DECL_S(ldx_v128)
+LDX_DECL(stx_8) LDX_DECL_S(stx_16) LDX_DECL_S(stx_32) LDX_DECL_S(stx_64)
+LDX_DECL(stx_v8) LDX_DECL_S(stx_v16) LDX_DECL_S(stx_v32) LDX_DECL_S(stx_v64) LDX_DECL_S(stx_v128)
+static void *const index_gpr[4][4][3][2] = {   // [size][opc]: store, load, sign-extending to 64 and to 32 bits
+    {LDX_B(stx_8), LDX_B(ldx_8), LDX_B(ldx_8s64), LDX_B(ldx_8s32)},
+    {LDX(stx_16), LDX(ldx_16), LDX(ldx_16s64), LDX(ldx_16s32)},
+    {LDX(stx_32), LDX(ldx_32), LDX(ldx_32s64)},
+    {LDX(stx_64), LDX(ldx_64)}};
+static void *const index_vec[5][2][3][2] = {   // [log2 size][load]
+    {LDX_B(stx_v8), LDX_B(ldx_v8)}, {LDX(stx_v16), LDX(ldx_v16)}, {LDX(stx_v32), LDX(ldx_v32)},
+    {LDX(stx_v64), LDX(ldx_v64)}, {LDX(stx_v128), LDX(ldx_v128)}};
+#define VMEM_DECL(n) extern void gadget_##n##_m0(void), gadget_##n##_m1(void), gadget_##n##_m2(void);
+#define VMEM(n) {(void *) gadget_##n##_m0, (void *) gadget_##n##_m1, (void *) gadget_##n##_m2}
+VMEM_DECL(vld_32) VMEM_DECL(vld_64) VMEM_DECL(vld_128) VMEM_DECL(vst_32) VMEM_DECL(vst_64) VMEM_DECL(vst_128)
+static void *const vmem_imm[3][2][3] = {{VMEM(vst_32), VMEM(vld_32)}, {VMEM(vst_64), VMEM(vld_64)}, {VMEM(vst_128), VMEM(vld_128)}};
+
+#define SF_DECL(n) extern void gadget_##n##_32(void), gadget_##n##_64(void);
+#define SF(n) {(void *) gadget_##n##_32, (void *) gadget_##n##_64}   // [sf]
+#define COND_LIST(X, n) X(n, eq) X(n, ne) X(n, cs) X(n, cc) X(n, mi) X(n, pl) X(n, vs) X(n, vc) X(n, hi) X(n, ls) X(n, ge) X(n, lt) X(n, gt) X(n, le)
+#define COND_DECL(n, c) SF_DECL(n##_##c)
+#define COND_ENTRY(n, c) SF(n##_##c),
+COND_LIST(COND_DECL, csel) COND_LIST(COND_DECL, csinc) COND_LIST(COND_DECL, csinv) COND_LIST(COND_DECL, csneg)
+COND_LIST(COND_DECL, ccmp) COND_LIST(COND_DECL, ccmn) COND_LIST(COND_DECL, ccmpi) COND_LIST(COND_DECL, ccmni)
+static void *const cond_select[4][14][2] = {   // [op<<1 | o2][cond][sf]
+    {COND_LIST(COND_ENTRY, csel)}, {COND_LIST(COND_ENTRY, csinc)}, {COND_LIST(COND_ENTRY, csinv)}, {COND_LIST(COND_ENTRY, csneg)}};
+static void *const cond_compare[4][14][2] = {  // [immediate<<1 | op][cond][sf]
+    {COND_LIST(COND_ENTRY, ccmn)}, {COND_LIST(COND_ENTRY, ccmp)}, {COND_LIST(COND_ENTRY, ccmni)}, {COND_LIST(COND_ENTRY, ccmpi)}};
+SF_DECL(src2_adc) SF_DECL(src2_adcs) SF_DECL(src2_sbc) SF_DECL(src2_sbcs) SF_DECL(src2_udiv) SF_DECL(src2_sdiv) SF_DECL(src2_lslv) SF_DECL(src2_lsrv)
+SF_DECL(src2_asrv) SF_DECL(src2_rorv) SF_DECL(src1_rbit) SF_DECL(src1_rev16) SF_DECL(src1_rev) SF_DECL(src1_clz) SF_DECL(src1_cls)
+extern void gadget_src1_rev32_64(void);
+static void *const src2_carry[4][2] = {SF(src2_adc), SF(src2_adcs), SF(src2_sbc), SF(src2_sbcs)};   // [op<<1 | S]
+static void *const src2_ops[12][2] = {[2] = SF(src2_udiv), [3] = SF(src2_sdiv), [8] = SF(src2_lslv), [9] = SF(src2_lsrv), [10] = SF(src2_asrv), [11] = SF(src2_rorv)};
+static void *const src1_ops[6][2] = {SF(src1_rbit), SF(src1_rev16), {(void *) gadget_src1_rev_32, (void *) gadget_src1_rev32_64},
+                                     {NULL, (void *) gadget_src1_rev_64}, SF(src1_clz), SF(src1_cls)};
+
+static uint64_t vreg_off(uint32_t v) {
+    return offsetof(struct fiber_frame, cpu) + offsetof(struct cpu_state, fp) + v * sizeof(union arm64_vreg);
+}
+static uint64_t base_off(uint32_t rn) {   // 31 is SP, which follows x30
+    return offsetof(struct fiber_frame, cpu) + offsetof(struct cpu_state, regs) + rn * sizeof(uint64_t);
+}
+
+static bool gen_peek_next_insn(struct gen_state *state, uint32_t *next_insn);
+
+static bool fast_vector(struct gen_state *state, uint32_t insn) {
+    uint32_t rd = insn & 0x1f, rn = (insn >> 5) & 0x1f, rm = (insn >> 16) & 0x1f;
+    uint64_t dn = vreg_off(rd) | vreg_off(rn) << 16;
+    if ((insn & 0x9f800400) == 0x0f000400 && ((insn >> 19) & 0xf) != 0) {   // shift by immediate
+        uint32_t amount = (insn >> 16) & 0x7f, U = (insn >> 29) & 1, Q = (insn >> 30) & 1;
+        char *row = NULL;
+        switch ((insn >> 11) & 0x1f) {
+            case 0x00: row = Q ? (U ? gadget_vsh_ushr : gadget_vsh_sshr) : (U ? gadget_vsh_ushr_d : gadget_vsh_sshr_d); break;
+            case 0x02: if (Q) row = U ? gadget_vsh_usra : gadget_vsh_ssra; break;
+            case 0x08: if (Q && U) row = gadget_vsh_sri; break;
+            case 0x0a: if (U) row = Q ? gadget_vsh_sli : NULL; else row = Q ? gadget_vsh_shl : gadget_vsh_shl_d; break;
+            case 0x10: if (!U && amount < 64) row = Q ? gadget_vsh_shrn2 : gadget_vsh_shrn; break;
+            case 0x14: if (amount < 64) row = Q ? (U ? gadget_vsh_ushll2 : gadget_vsh_sshll2) : (U ? gadget_vsh_ushll : gadget_vsh_sshll); break;
+        }
+        if (row == NULL || (!Q && amount >= 64))
+            return false;
+        gen(state, (unsigned long) (row + (amount - 8) * NATIVE_SHIFT_STRIDE));
+        gen(state, dn);
+        return true;
+    }
+    if ((insn & 0xdfc00400) == 0x5f400400) {   // the same, scalar D
+        static char *const rows[6][2] = {{gadget_ssh_sshr, gadget_ssh_ushr}, {gadget_ssh_ssra, gadget_ssh_usra}, {gadget_ssh_srshr, gadget_ssh_urshr},
+                                         {gadget_ssh_srsra, gadget_ssh_ursra}, {NULL, gadget_ssh_sri}, {gadget_ssh_shl, gadget_ssh_sli}};   // [opcode / 2][U]
+        uint32_t op = (insn >> 11) & 0x1f;
+        char *row = op > 0x0a || (op & 1) ? NULL : rows[op / 2][(insn >> 29) & 1];
+        if (row == NULL) return false;
+        gen(state, (unsigned long) (row + (((insn >> 16) & 0x7f) - 64) * NATIVE_SHIFT_STRIDE));
+        gen(state, dn);
+        return true;
+    }
+    if ((insn & 0xffe08400) == 0x6e000000) {   // ext v.16b
+        gen(state, (unsigned long) (gadget_vext16 + ((insn >> 11) & 0xf) * NATIVE_EXT_STRIDE));
+        gen(state, dn | vreg_off(rm) << 32);
+        return true;
+    }
+    bool two;
+    int entry = native_op_find(insn, &two);
+    if (entry < 0)
+        return false;
+    uint32_t key = native_ops[entry];
+    void *gadget = (void *) vec_native[entry];
+    uint32_t next;
+    if ((key == 0x4e284800 || key == 0x4e285800) && PAGE(state->orig_ip) == PAGE(state->ip) && gen_peek_next_insn(state, &next) &&
+            next == (key + 0x2000 | rd << 5 | rd)) {   // AESE+AESMC, AESD+AESIMC
+        state->ip += 4;
+        gadget = key == 0x4e284800 ? (void *) gadget_aes_enc_round : (void *) gadget_aes_dec_round;
+    }
+    gen(state, (unsigned long) gadget);
+    gen(state, two ? dn : dn | vreg_off(rm) << 32);
+    return true;
+}
+
+// Load/store with a register offset, and SIMD&FP S/D/Q with an immediate one.
+// The caller has recorded the fault PC.
+static bool fast_ldst(struct gen_state *state, uint32_t insn) {
+    uint32_t size = insn >> 30, opc = (insn >> 22) & 3, rt = insn & 0x1f, rn = (insn >> 5) & 0x1f;
+    bool V = (insn >> 26) & 1;
+    if ((insn & 0x3b200c00) == 0x38200800) {
+        uint32_t rm = (insn >> 16) & 0x1f, option = (insn >> 13) & 7, S = (insn >> 12) & 1;
+        int form = option == 3 || option == 7 ? 0 : option == 2 ? 1 : option == 6 ? 2 : -1;
+        if (form < 0) return false;
+        void *gadget;
+        uint64_t rt_off;
+        if (V) {
+            if (size && (opc & 2)) return false;
+            gadget = index_vec[opc & 2 ? 4 : size][opc & 1][form][S];
+            rt_off = vreg_off(rt);
+        } else {
+            gadget = index_gpr[size][opc][form][S];
+            rt_off = dp3_reg_off(rt, opc != 0);
+        }
+        if (gadget == NULL) return false;   // PRFM, unallocated
+        gen(state, (unsigned long) gadget);
+        gen(state, rt_off | base_off(rn) << 16 | dp3_reg_off(rm, false) << 32);
+        return true;
+    }
+    if (!V) return false;
+    if ((insn & 0xbe000000) == 0x0c000000) {   // LD1-4/ST1-4 multiple structures, LD1R
+        bool post = (insn >> 23) & 1;
+        if (!post && ((insn >> 16) & 0x1f)) return false;
+        uint32_t key = insn & 0xff60fc00;
+        if (!(key & (1u << 24)) && ((key & 0xf000) == 0x7000 || (key & 0xf000) == 0xa000 || (key & 0xf000) == 0x6000 || (key & 0xf000) == 0x2000))
+            key &= ~0xc00u;                     // LD1/ST1: any element size
+        for (unsigned i = 0; i < sizeof(vec_struct) / sizeof(vec_struct[0]); i++) {
+            if (vec_struct[i].op != key) continue;
+            if (rt + vec_struct[i].regs > 32 || (post && ((insn >> 16) & 0x1f) != 31)) return false;
+            gen(state, (unsigned long) vec_struct[i].gadget[post]);
+            gen(state, vreg_off(rt) | base_off(rn) << 16 | (uint64_t) vec_struct[i].bytes << 32);
+            return true;
+        }
+        return false;
+    }
+    if (opc & 2 ? size != 0 : size < 2) return false;
+    unsigned scale = opc & 2 ? 4 : size, mode;
+    int64_t imm;
+    if ((insn & 0x3b000000) == 0x39000000) {
+        imm = (int64_t) ((insn >> 10) & 0xfff) << scale;
+        mode = 0;
+    } else if ((insn & 0x3b200000) == 0x38000000 && ((insn >> 10) & 3) != 2) {
+        static const uint8_t modes[4] = {0, 2, 0, 1};   // unscaled, post, -, pre
+        imm = arm64_sign_extend((insn >> 12) & 0x1ff, 9);
+        mode = modes[(insn >> 10) & 3];
+    } else {
+        return false;
+    }
+    gen(state, (unsigned long) vmem_imm[scale - 2][opc & 1][mode]);
+    gen(state, vreg_off(rt) | base_off(rn) << 16 | (uint64_t) imm << 32);
+    return true;
+}
+
+static bool fast_dp_reg(struct gen_state *state, uint32_t insn) {
+    uint32_t sf = insn >> 31, rd = insn & 0x1f, rn = (insn >> 5) & 0x1f, rm = (insn >> 16) & 0x1f;
+    if ((insn & 0x7f000000) == 0x1b000000) {   // multiply
+        uint32_t o0 = (insn >> 15) & 1, ra = (insn >> 10) & 0x1f;
+        void *gadget = NULL;
+        switch ((insn >> 21) & 7) {
+            case 0:
+                if (o0) gadget = sf ? (void *) gadget_mul3_msub_64 : (void *) gadget_mul3_msub_32;
+                else if (ra == 31) gadget = sf ? (void *) gadget_mul3_mul_64 : (void *) gadget_mul3_mul_32;
+                else gadget = sf ? (void *) gadget_mul3_madd_64 : (void *) gadget_mul3_madd_32;
+                break;
+            case 1: gadget = o0 ? (void *) gadget_mul3_smsubl : (void *) gadget_mul3_smaddl; break;
+            case 2: if (!o0) gadget = (void *) gadget_mul3_smulh; break;
+            case 5: gadget = o0 ? (void *) gadget_mul3_umsubl : (void *) gadget_mul3_umaddl; break;
+            case 6: if (!o0) gadget = (void *) gadget_mul3_umulh; break;
+        }
+        if (gadget == NULL || (((insn >> 21) & 7) && !sf)) return false;
+        gen_dp3(state, gadget, rd, rn, rm, (uint32_t) dp3_reg_off(ra, false));   // Ra in the fourth field
+        return true;
+    }
+    uint32_t cond = (insn >> 12) & 0xf;
+    if ((insn & 0x3fe00800) == 0x1a800000 && cond < 14) {   // conditional select
+        gen_dp3(state, cond_select[((insn >> 30) & 1) << 1 | ((insn >> 10) & 1)][cond][sf], rd, rn, rm, 0);
+        return true;
+    }
+    if ((insn & 0x3fe00410) == 0x3a400000 && cond < 14) {   // conditional compare
+        bool immediate = (insn >> 11) & 1;
+        gen(state, (unsigned long) cond_compare[immediate << 1 | ((insn >> 30) & 1)][cond][sf]);
+        gen(state, dp3_reg_off(rn, false) | (immediate ? rm : dp3_reg_off(rm, false)) << 16 | (uint64_t) (insn & 0xf) << 60);
+        return true;
+    }
+    if ((insn & 0x1fe0fc00) == 0x1a000000) {                // add/subtract with carry
+        gen_dp3(state, src2_carry[(insn >> 29) & 3][sf], rd, rn, rm, 0);
+        return true;
+    }
+    uint32_t opcode = (insn >> 10) & 0x3f;
+    if ((insn & 0x7fe00000) == 0x1ac00000 && opcode < 12 && src2_ops[opcode][0] != NULL) {
+        gen_dp3(state, src2_ops[opcode][sf], rd, rn, rm, 0);
+        return true;
+    }
+    if ((insn & 0x7fff0000) == 0x5ac00000 && opcode < 6 && src1_ops[opcode][sf] != NULL) {
+        gen_dp3(state, src1_ops[opcode][sf], rd, rn, 31, 0);
+        return true;
+    }
+    return false;
+}
+
 extern void gadget_set_imm(void), gadget_movk_ins(void);
 extern void gadget_dpi_and_32(void), gadget_dpi_orr_32(void), gadget_dpi_eor_32(void), gadget_dpi_ands_32(void);
 extern void gadget_dpi_and_64(void), gadget_dpi_orr_64(void), gadget_dpi_eor_64(void), gadget_dpi_ands_64(void);
@@ -1390,9 +1649,9 @@ static int gen_step_insn(struct gen_state *state, struct tlb *tlb) {
         case INSN_LD_ST:
             result = gen_ldst(state, insn); break;
         case INSN_DP_REG:
-            result = gen_dp_reg(state, insn); break;
+            result = native_gadgets_enabled && fast_dp_reg(state, insn) ? 1 : gen_dp_reg(state, insn); break;
         case INSN_SIMD_FP:
-            result = gen_simd_fp(state, insn); break;
+            result = native_gadgets_enabled && fast_vector(state, insn) ? 1 : gen_simd_fp(state, insn); break;
         default:
             gen_interrupt(state, INT_UNDEFINED);
             result = 0; break;
@@ -2382,6 +2641,13 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
                 return 1;
         }
 
+        if (native_gadgets_enabled && !S) {
+            int64_t addend = (int64_t) imm12 << (sh ? 12 : 0);
+            gen(state, (unsigned long) (sf ? gadget_addi_64 : gadget_addi_32));
+            gen(state, base_off(rd) | base_off(rn) << 16 | (uint64_t) (op ? -addend : addend) << 32);
+            return 1;
+        }
+
         // Try specialized 64-bit fast paths (no SP/XZR source)
         bool can_specialize_imm = sf && !sh && rn != 31;
         bool can_specialize_imm_sh = sf && sh && rn != 31;
@@ -2461,6 +2727,11 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
 
+        if (native_gadgets_enabled && (sf || imm < 32) && ((insn >> 22) & 1) == sf) {
+            if (rn == rm) gen_dp3(state, sf ? (void *) gadget_ror_imm_64 : (void *) gadget_ror_imm_32, rd, rn, 31, imm);
+            else gen_dp3(state, sf ? (void *) gadget_extr_imm_64 : (void *) gadget_extr_imm_32, rd, rn, rm, imm);
+            return 1;
+        }
         gen(state, (unsigned long) gadget_extr);
         gen(state, rd | (rn << 8) | (rm << 16) | ((uint64_t)imm << 24) | ((uint64_t)sf << 30));
         return 1;
@@ -2552,6 +2823,22 @@ static int gen_dp_imm(struct gen_state *state, uint32_t insn) {
         uint32_t imms = (insn >> 10) & 0x3f;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rd = insn & 0x1f;
+
+        if (native_gadgets_enabled && ((insn >> 22) & 1) == sf && (sf || (immr < 32 && imms < 32)) && opc != 3) {
+            uint32_t width = sf ? 64 : 32;
+            bool insert = imms < immr;           // the field goes up, to bit width - immr
+            if (opc == 1) {
+                uint64_t mask = insert ? ((1ULL << (imms + 1)) - 1) << (width - immr)
+                                       : imms - immr == 63 ? ~0ULL : (1ULL << (imms - immr + 1)) - 1;
+                gen_dp3(state, sf ? (void *) gadget_bitf_ins_64 : (void *) gadget_bitf_ins_32, rd, rn, rd, immr);
+                gen(state, mask);
+                return 1;
+            }
+            uint32_t left = 63 - imms, right = insert ? left - (width - immr) : left + immr;
+            gen(state, (unsigned long) (opc == 2 ? gadget_bitf_u : sf ? gadget_bitf_s64 : gadget_bitf_s32));
+            gen(state, dp3_reg_off(rd, true) | dp3_reg_off(rn, false) << 16 | (uint64_t) left << 32 | (uint64_t) right << 48);
+            return 1;
+        }
 
         // Fused parameter for UBFM/SBFM: immr | imms<<8 | sf<<16 | rn<<20 | rd<<28
         uint64_t fused_param = immr | (imms << 8) | ((uint64_t)sf << 16)
@@ -3245,6 +3532,8 @@ static int gen_ldst(struct gen_state *state, uint32_t insn) {
                                ((insn >> 5) & 0x1f) != 31 && (insn & 0x1f) != 31;
     if (!inline_load64_pc && !inline_store_pc && !inline_small_load_pc) {
         gen_save_fault_pc(state, state->orig_ip);
+        if (native_gadgets_enabled && fast_ldst(state, insn))
+            return 1;
     }
     uint32_t op0 = (insn >> 28) & 0xf;
 
@@ -4557,6 +4846,11 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
             return 1;
         }
         // Fast path: MOV Xd, Xm is ORR Xd, XZR, Xm (opc=1, N=0, rn=31)
+        if (opc == 1 && N == 0 && rn == 31 && native_gadgets_enabled) {
+            gen(state, (unsigned long) (sf ? gadget_movr_64 : gadget_movr_32));
+            gen(state, dp3_reg_off(rd, true) | dp3_reg_off(rm, false) << 16);
+            return 1;
+        }
         if (opc == 1 && N == 0 && rn == 31 && rd != 31 && rm != 31) {
             gen(state, (unsigned long)(sf ? gadget_mov_reg : gadget_mov_reg32));
             gen(state, rd | (rm << 16));
@@ -4583,7 +4877,7 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
         }
 
         // Unshifted logical ops not covered above: dp3 with LSL #0.
-        gen_dp3(state, dp3_logic[(opc << 1) | N][sf][0], rd, rn, rm, 0);
+        gen_dp3(state, native_gadgets_enabled && opc != 3 ? dp3n_logic[(opc << 1) | N][sf] : dp3_logic[(opc << 1) | N][sf][0], rd, rn, rm, 0);
         return 1;
     }
 
@@ -4621,6 +4915,10 @@ static int gen_dp_reg(struct gen_state *state, uint32_t insn) {
             ARM64_FUSION_STAT_INC(arm64_fusion_addsub_fast_count);
             gen(state, (unsigned long)(op ? gadget_subs_reg_64_nshift : gadget_adds_reg_64_nshift));
             gen(state, rd | (rn << 8) | (rm << 16));
+            return 1;
+        }
+        if (native_gadgets_enabled && imm6 == 0 && !S) {
+            gen_dp3(state, dp3n_arith[op][sf], rd, rn, rm, 0);
             return 1;
         }
         if (can_spec_reg && !S && rd != 31) {
