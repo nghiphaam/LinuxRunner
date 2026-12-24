@@ -34,7 +34,7 @@ concurrency:
 env:
   XCODE: Xcode_27.2.app        # the SDK of the published releases
   PYTHON_VERSION: '3.13'
-  PYTHON_TOOLS: meson==1.9.2 pyyaml==6.0.3
+  PYTHON_TOOLS: meson==1.10.1 ninja==1.13.0 pyyaml==6.0.3
   HOMEBREW_NO_AUTO_UPDATE: '1'
   HOMEBREW_NO_INSTALL_CLEANUP: '1'
 
