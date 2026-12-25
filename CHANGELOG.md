@@ -5,6 +5,16 @@ User-visible changes follow Added / Changed / Fixed / Known Issues.
 ## [Unreleased]
 
 ### Changed
+- New colours, taken from the app icon: navy surfaces, sky blue only for what can be tapped or is selected, and readable text on every button (contrast 8:1 instead of 2.4:1). Light mode has its own darker blue. Every screen, the desktop's toolbar and the Task Manager use the same ones; Settings icons no longer come in ten colours.
+- Home: the icon's cursor stands next to the name, lit while Linux runs and blinking while it starts.
+- Setup: distributions and desktops are chosen from lists with their logos, every distribution installs with the same page (one button, then progress), and each step has one clear button. A desktop can be skipped.
+- Linux Users: tap an account to make it the one terminals and desktops open as; its other actions are in its menu.
+- Apps & Packages is now Package Tools, regrouped and in plain words. Installing apps is in the App Store, also from the distribution's page.
+- Applications: a grid of app icons with category buttons, instead of menus.
+- New Launcher: arguments are typed as in a terminal, not as JSON.
+- Storage: sizes grouped by distribution, with the total and free space on top.
+- Desktop Settings, Display and Gestures, Network, File Sharing, JIT, About and the log screens: shorter, regrouped, without internal terms; one accent colour.
+- Modes: Show Log is available for every mode that is installed, also while it runs.
 - Battery, idle: every sleeping Linux thread used to wake the processor once a second, and one waiting for a lock or on a socket 10 to 20 times a second, to see whether it had missed something. Wake-ups can no longer be missed, so they sleep. SSH Mode with an idle Python program (24 threads) went from 109 wake-ups a second to 2; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md#battery).
 - Battery, active: heavy functions of the Linux programs no longer run instruction by instruction. The elliptic curves, ChaCha20 and Poly1305 of an SSH connection, SHA-3 (post-quantum key exchange), copying and filling memory, and what starts every program (looking up symbols, relocations) are recognised by their code, and the app runs its own compiled version on the processor directly, with and without JIT. Together with the next point, logging in over SSH needs 65% fewer processor instructions without JIT and 58% fewer with it, downloading 76% and 58%, typing 26% and 37%; short commands 10 to 19%. Covers OpenSSH, OpenSSL and glibc of every distribution offered; a program that is not recognised runs as before.
 - Battery, active: code that was decoded for one program is kept for the next from its first run on, up to 32 MB instead of 8 (less on devices with little memory, dropped under memory pressure).
@@ -16,6 +26,14 @@ User-visible changes follow Added / Changed / Fixed / Known Issues.
 - `/proc/cpuinfo` lists the same CPU features as programs are given at start (PMULL, SHA-1, SHA-2 and CRC32 were missing), so programs that read it use the fast code too.
 
 ### Fixed
+- Modes: a running Code Server showed neither its address nor its password, and Plex no address.
+- Setup could be closed, or a second installation started, while Void, NixOS, Manjaro, openSUSE or Gentoo was being installed.
+- Setup could not be finished on Gentoo, which has no desktop: the only button was disabled.
+- App Store on Void, openSUSE, NixOS and Gentoo: it named the wrong package manager and stayed empty. It now says that it does not work there and shows the terminal command.
+- Desktop Settings named Void, NixOS, Manjaro, openSUSE and Gentoo "Alpine ARM64", and Task Manager and Linux Users showed an internal identifier instead of the distribution's name.
+- Storage did not count the shared folder.
+- Diagnostics always reported the interpreter, also with JIT active.
+- A few icons that older iOS versions do not have are replaced.
 - Ubuntu 26.04: `tail -f` never showed new lines, and `ls -l` in a directory with a named pipe never returned. File change notification (inotify) accepted watches but reported nothing; it is now implemented, so development servers, editors and `tail -f` on every distribution see changes made in Linux. Changes that iOS apps make in shared folders are still not reported.
 - Ubuntu: `localhost` did not resolve, because Ubuntu's image has an empty `/etc/hosts`. The missing entries are added at the next start; existing lines stay.
 - `ss`, `netstat`, `lscpu`, `vmstat` and `sysctl -a` showed nothing or failed. `/proc/net` lists the sockets of the Linux programs, with their process.

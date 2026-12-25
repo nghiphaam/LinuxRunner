@@ -1,6 +1,6 @@
 # Desktop controls and diagnostics
 
-The desktop menu contains **Start / Reconnect Desktop**, **Use iPhone as Trackpad**, **Wireless Display**, **Paste Clipboard Text** and **Desktop Settings…**. The trackpad action is always available. Selecting it enables external output and waits for a separate display and the desktop’s first frame, starting or reconnecting the desktop when needed. While waiting, it becomes **Cancel Trackpad Connection**. It changes to **Show Desktop on This Device** while active. A disconnected display clears the mode; plain mirroring does not offer independent phone controls. Opening it dismisses the software keyboard and releases held input modifiers. Installation and sizing controls have moved into settings.
+The desktop menu contains **Start / Reconnect Desktop**, **Use This Device as Trackpad**, **Wireless Display**, **Paste Clipboard Text** and **Desktop Settings…**. The trackpad action is always available. Selecting it enables external output and waits for a separate display and the desktop’s first frame, starting or reconnecting the desktop when needed. While waiting, it becomes **Cancel Trackpad Connection**. It changes to **Show Desktop on This Device** while active. A disconnected display clears the mode; plain mirroring does not offer independent phone controls. Opening it dismisses the software keyboard and releases held input modifiers. Installation and sizing controls have moved into settings.
 
 **Settings → Desktop Settings** also opens the controls without starting another desktop. Sections show:
 

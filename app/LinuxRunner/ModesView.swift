@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UIKit
 import CoreImage
 
@@ -83,27 +84,27 @@ struct ModesView: View {
                 Text("Turn \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution())) into a coding workstation, a remote desktop or a home server. Each mode installs only when you ask.")
                     .font(.subheadline).foregroundColor(.secondary).padding(.horizontal, 4).fixedSize(horizontal: false, vertical: true)
                 if !running {
-                    notice("Start Linux on the Home screen to install or use a mode.", symbol: "power", color: .orange)
+                    notice("Start Linux on the Home screen to install or use a mode.", symbol: "power", color: .lrWarning)
                 }
                 ForEach(Self.modes) { mode in card(mode) }
                 Text("Self-Hosting").font(.title3.weight(.bold)).padding(.top, 8).padding(.horizontal, 4)
-                Text("Media, books and file servers for your home network. They run while LinuxRunner is open, or in the background when Keep Linux Running in Background is on; iOS can still pause them.")
+                Text("Media, books and file servers for your home network. They run while LinuxRunner is open, or in the background if you allow it in Settings.")
                     .font(.footnote).foregroundColor(.secondary).padding(.horizontal, 4).fixedSize(horizontal: false, vertical: true)
                 ServerModeCard()
                 ForEach(Self.services) { mode in card(mode) }
-                Text("Modes are off until you start them and stop when Linux stops. Installs use \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution()))'s own packages (network needed once). Network modes are reachable only by devices on the same Wi-Fi while LinuxRunner is open or running in the background.")
+                Text("Other devices reach a running mode only on the same Wi-Fi (or through Tailscale).")
                     .font(.footnote).foregroundColor(.secondary).padding(.horizontal, 4)
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Modes")
         .onAppear { refresh(runStatus: true) }
         .onReceive(refreshTimer) { _ in ticks += 1; refresh(runStatus: ticks % 3 == 0 && busy == nil) }
         .fullScreenCover(item: $terminal, onDismiss: { refresh(runStatus: true) }) { item in TerminalScreen(controller: item.controller) }
         .sheet(item: $folderEditor) { mode in
             NavigationView {
-                Form {
+                LRForm {
                     Section {
                         HStack(spacing: 4) {
                             Text("~/").foregroundColor(.secondary)
@@ -163,9 +164,9 @@ struct ModesView: View {
     private func failed(_ mode: LRMode) -> Bool { status[mode.id] == "failed" }
 
     private func pill(_ mode: LRMode) -> (String, Color) {
-        if installing == mode.id { return ("Installing", .orange) }
-        if active(mode) { return ("Running", .green) }
-        if failed(mode) { return ("Stopped with an error", .orange) }
+        if installing == mode.id { return ("Installing", .lrWarning) }
+        if active(mode) { return ("Running", .lrGood) }
+        if failed(mode) { return ("Failed", .lrWarning) }
         if installed(mode) { return ("Ready", .accentColor) }
         return ("Not installed", .secondary)
     }
@@ -181,7 +182,7 @@ struct ModesView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 5) {
-                    if active(mode) { Circle().fill(Color.green).frame(width: 7, height: 7) }
+                    if active(mode) { Circle().fill(LR.good).frame(width: 7, height: 7) }
                     LRStatusPill(text: state.0, color: state.1)
                 }
             }
@@ -192,15 +193,15 @@ struct ModesView: View {
                     Text(progress ?? "Starting").font(.footnote).foregroundColor(.secondary).lineLimit(2)
                 }
             }
-            if let message = failure[mode.id] { notice(message, symbol: "exclamationmark.triangle.fill", color: .orange) }
+            if let message = failure[mode.id] { notice(message, symbol: "exclamationmark.triangle.fill", color: .lrWarning) }
             actions(mode)
             LRMoreInfo(title: "How it works") { Text(help(mode)) }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(Color.green.opacity(active(mode) ? 0.6 : 0), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(LR.good.opacity(active(mode) ? 0.6 : 0), lineWidth: 1.5))
         .animation(.easeOut(duration: 0.2), value: status)
     }
 
@@ -212,11 +213,11 @@ struct ModesView: View {
                     let present = (status["agents"] ?? "").split(separator: " ").contains(Substring(command))
                     HStack(spacing: 4) {
                         Image(systemName: present ? "checkmark.circle.fill" : "circle.dashed").font(.caption2)
-                        Text(name).font(.caption2.weight(.semibold)).lineLimit(1)
+                        Text(name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .foregroundColor(present ? .primary : .secondary)
                     .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(Capsule().fill(Color(.tertiarySystemGroupedBackground)))
+                    .background(Capsule().fill(LR.raised))
                 }
             }
         case "rdp" where active(mode):
@@ -225,7 +226,7 @@ struct ModesView: View {
             Text("Connect with any Remote Desktop app, then type this password on the LinuxRunner login screen that appears (leave the app's own user name and password empty). It changes every time the desktop starts.")
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
         case "rdp" where installed(mode) && status["desktop"] != "running":
-            notice("Open Desktop first; RDP Mode shares the desktop that is running.", symbol: "macwindow", color: .blue)
+            notice("Open Desktop first; RDP Mode shares the desktop that is running.", symbol: "macwindow", color: .accentColor)
         case "ssh" where active(mode):
             let user = LRRuntimeBridge.defaultLinuxUser()
             connectionBox(rows: [("Command", "ssh -p \(status["ssh.port"] ?? "2222") \(user == "root" || user.isEmpty ? "user" : user)@\(Self.wifiAddress() ?? "iPhone-IP")"),
@@ -268,7 +269,7 @@ struct ModesView: View {
                     Image(systemName: "pencil").font(.caption).foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
             }.buttonStyle(.plain)
         case "tailscale" where active(mode):
             if status["tailscale_net"] == "connected" {
@@ -285,18 +286,18 @@ struct ModesView: View {
             } else if let url = status["tailscale_net.url"].flatMap(URL.init(string:)) {
                 Button { UIApplication.shared.open(url) } label: {
                     Label("Sign In to Tailscale", systemImage: "person.badge.key.fill").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 10)
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.lrPrimary)
                 Text("Sign in with your Tailscale account in Safari and approve this iPhone; it then joins your tailnet.").font(.caption).foregroundColor(.secondary)
             } else {
                 HStack { ProgressView(); Text("Connecting to Tailscale…").font(.footnote).foregroundColor(.secondary) }
             }
-        case "jellyfin", "audiobookshelf", "filebrowser", "syncthing", "pihole":
+        case let id where Self.servicePorts[id] != nil:
             serviceDetails(mode)
         case "arcadia" where installed(mode):
             HStack(spacing: 8) {
                 ForEach(["NES", "Game Boy", "GBA"], id: \.self) { system in
                     Text(system).font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Capsule().fill(Color(.tertiarySystemGroupedBackground)))
+                        .background(Capsule().fill(LR.raised))
                 }
             }
         default: EmptyView()
@@ -318,7 +319,7 @@ struct ModesView: View {
             }
             if mode.id == "pihole" {
                 if status["pihole_login.dns"] == "refused" {
-                    notice("iOS did not let LinuxRunner answer DNS on port 53, so other devices cannot use this Pi-hole as their DNS server. The web interface still works.", symbol: "exclamationmark.triangle", color: .orange)
+                    notice("iOS did not let LinuxRunner answer DNS on port 53, so other devices cannot use this Pi-hole as their DNS server. The web interface still works.", symbol: "exclamationmark.triangle", color: .lrWarning)
                 } else if status["pihole_login.dns"] == "listening" {
                     Text("To block ads on a device, set its DNS server to this iPhone's Wi-Fi address (Wi-Fi settings › Configure DNS › Manual). Keep Linux Running in Background so it keeps answering.").font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -327,20 +328,20 @@ struct ModesView: View {
                 if status["jellyfin_transcoding"] == "software-h264" {
                     Text("Transcoding: software (FFmpeg on the CPU). LinuxRunner gives Linux no video hardware, so prefer clients that play your files directly.").font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if status["jellyfin_transcoding"] == "unavailable" {
-                    notice("FFmpeg could not encode video here: Jellyfin can only play files directly (no transcoding).", symbol: "film", color: .orange)
+                    notice("FFmpeg could not encode video here: Jellyfin can only play files directly (no transcoding).", symbol: "film", color: .lrWarning)
                 }
             }
         } else if installed(mode) && mode.id != "pihole" {
             Button { folderText = folder(mode); folderEditor = mode } label: {
                 HStack {
                     Image(systemName: "folder").foregroundColor(.secondary)
-                    Text(mode.id == "filebrowser" ? "Shares" : mode.id == "syncthing" ? "Synced folder" : "Library folder").font(.footnote).foregroundColor(.secondary)
+                    Text(mode.id == "filebrowser" ? "Shares" : mode.id == "syncthing" ? "Synced folder" : mode.id == "codeserver" ? "Projects folder" : "Library folder").font(.footnote).foregroundColor(.secondary)
                     Spacer()
                     Text(Self.folderLabel(folder(mode))).font(.footnote.weight(.semibold)).foregroundColor(.primary)
                     Image(systemName: "pencil").font(.caption).foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
             }.buttonStyle(.plain)
         }
     }
@@ -359,7 +360,7 @@ struct ModesView: View {
     private func metric(_ symbol: String, _ value: String) -> some View {
         Label(value, systemImage: symbol).font(.caption2.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 8).padding(.vertical, 5).frame(maxWidth: .infinity)
-            .background(Capsule().fill(Color(.tertiarySystemGroupedBackground)))
+            .background(Capsule().fill(LR.raised))
     }
 
     private func connectionBox(rows: [(String, String)]) -> some View {
@@ -381,7 +382,7 @@ struct ModesView: View {
                 if index < rows.count - 1 { Divider().padding(.leading, 12) }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
     }
 
     @ViewBuilder private func actions(_ mode: LRMode) -> some View {
@@ -401,33 +402,44 @@ struct ModesView: View {
                 primary("Open", symbol: "safari.fill") {
                     if let url = URL(string: "http://localhost:\(status["\(mode.id).port"] ?? Self.servicePorts[mode.id] ?? "")" + (mode.id == "plex" ? "/web" : "")) { UIApplication.shared.open(url) }
                 }
-                secondary("Restart", symbol: "arrow.clockwise") { command(["start", mode.id], mode) }.disabled(disabled)
-                secondary(busy == mode.id ? "…" : "Stop", symbol: "stop.fill") { command(["stop", mode.id], mode) }.disabled(disabled)
+                secondary(busy == mode.id ? "Wait…" : "Stop", symbol: "stop.fill") { command(["stop", mode.id], mode) }.disabled(disabled)
+                more {
+                    Button { command(["start", mode.id], mode) } label: { Label("Restart", systemImage: "arrow.clockwise") }.disabled(disabled)
+                    Button { logMode = mode } label: { Label("Show Log", systemImage: "doc.text") }
+                }
             } else if isService(mode) {
                 primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill") { command(["start", mode.id], mode) }.disabled(disabled)
-                Menu {
+                more {
                     Button { logMode = mode } label: { Label("Show Log", systemImage: "doc.text") }
                     Button { install(mode) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
                     Button(role: .destructive) { confirmUninstall = mode } label: { Label("Uninstall", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).frame(width: 44, height: 42)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
                 }.disabled(disabled)
             } else if mode.id == "agent" {
                 primary("Open Agent Terminal", symbol: "terminal.fill") { openAgent() }.disabled(!running)
                 secondary("Update", symbol: "arrow.triangle.2.circlepath") { install(mode) }.disabled(disabled)
             } else if active(mode) {
-                primary(busy == mode.id ? "Stopping…" : "Stop", symbol: "stop.fill", tint: .red) { command(["stop", mode.id], mode) }.disabled(disabled)
+                primary(busy == mode.id ? "Stopping…" : "Stop", symbol: "stop.fill", tint: .lrBad) { command(["stop", mode.id], mode) }.disabled(disabled)
+                more { Button { logMode = mode } label: { Label("Show Log", systemImage: "doc.text") } }
             } else {
                 primary(busy == mode.id ? "Starting…" : "Start", symbol: "play.fill") { command(["start", mode.id], mode) }
                     .disabled(disabled || (mode.id == "rdp" && status["desktop"] != "running"))
+                more {
+                    Button { logMode = mode } label: { Label("Show Log", systemImage: "doc.text") }
+                    Button { install(mode) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
+                }.disabled(disabled)
             }
         }
     }
 
+    private func more<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
+        Menu(content: items) {
+            Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).frame(width: 44, height: 42)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
+        }.accessibilityLabel("More")
+    }
     private func primary(_ title: String, symbol: String, tint: Color = .accentColor, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).foregroundColor(.white)
+            Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).foregroundColor(LR.onAccent)
                 .frame(maxWidth: .infinity).padding(.vertical, 11)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(tint))
         }.buttonStyle(.plain)
@@ -436,7 +448,7 @@ struct ModesView: View {
         Button(action: action) {
             Label(title, systemImage: symbol).font(.subheadline.weight(.semibold))
                 .padding(.vertical, 11).padding(.horizontal, 14)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
         }.buttonStyle(.plain)
     }
     private func notice(_ text: String, symbol: String, color: Color) -> some View {
@@ -533,7 +545,7 @@ struct ModesView: View {
                 timer.invalidate(); busy = nil
                 if !reached {
                     failure[mode.id] = arguments[0] == "start"
-                        ? "\(mode.title) did not start. Show Log in its menu explains why; the Desktop Report (Settings › Storage & Maintenance) includes it."
+                        ? "\(mode.title) did not start. Show Log in its … menu explains why."
                         : "\(mode.title) did not finish yet. Try again."
                 }
             }
@@ -849,11 +861,11 @@ struct ServerModeCard: View {
             if on {
                 HStack(spacing: 8) {
                     Label(server.batteryText, systemImage: server.batteryState == .unplugged ? "battery.50" : "battery.100.bolt").font(.caption2.weight(.semibold))
-                    Label(server.thermalText, systemImage: "thermometer.medium").font(.caption2.weight(.semibold))
-                        .foregroundColor(server.thermal == .serious || server.thermal == .critical ? .orange : .primary)
+                    Label(server.thermalText, systemImage: "thermometer").font(.caption2.weight(.semibold))
+                        .foregroundColor(server.thermal == .serious || server.thermal == .critical ? .lrWarning : .primary)
                 }
                 if server.batteryState == .unplugged {
-                    Text("Connect a charger: a server drains the battery in hours.").font(.caption).foregroundColor(.orange)
+                    Text("Connect a charger: a server drains the battery in hours.").font(.caption).foregroundColor(.lrWarning)
                 }
                 if !server.autostartStatus.isEmpty { Text(server.autostartStatus).font(.caption).foregroundColor(.secondary) }
             }
@@ -867,7 +879,7 @@ struct ServerModeCard: View {
                     Toggle("Restart running services after LinuxRunner restarts", isOn: $restart).onChange(of: restart) { ServerMode.restartServices = $0 }
                     let remembered = server.rememberedServices
                     if !remembered.isEmpty { Text("Restarted after launch: " + remembered.joined(separator: ", ")).font(.caption).foregroundColor(.secondary) }
-                    Text("Server Mode keeps the screen awake while LinuxRunner is open (iOS never pauses an app that is on screen) and turns on Keep Linux Running in Background for when you leave it. The screensaver is black with dim text that moves every 20 seconds, so nothing stays lit in one place on OLED screens. For a phone that stays plugged in: turn on iOS Settings › Battery › Charging › 80% Limit (or Optimized Charging) to protect the battery, keep the iPhone somewhere cool and out of a case, and use Wi-Fi. Guided Access (iOS Settings › Accessibility) can keep LinuxRunner on screen.")
+                    Text("Keeps the screen on while LinuxRunner is open, because iOS pauses apps that are not on screen. The black screensaver moves its text every 20 seconds, so nothing burns into the display. Touch it to come back. If the phone stays plugged in, set the 80% charge limit in iOS Settings › Battery and keep it cool.")
                         .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 6)
@@ -875,6 +887,6 @@ struct ServerModeCard: View {
             .font(.subheadline)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
 }

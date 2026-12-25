@@ -36,19 +36,26 @@ struct SetupWizardView: View {
     @State private var working: String?
     @State private var problem: String?
     @State private var desktopReady = false
+    /// The user goes on without a desktop (or the distribution has none).
+    @AppStorage("LinuxRunnerSetup.terminalOnly") private var terminalOnly = false
     @State private var extraDesktops: Set<String> = []
     @State private var chosenDesktop = "linuxrunner"
     private var step: SetupStep { SetupStep(rawValue: stepRaw) ?? .welcome }
+    /// Any installer at work: setup must not be closed or a second one started.
+    private var installing: Bool {
+        debian.running || arch.running || fedora.running || kali.running || ubuntu.running || voidInstaller.running || steamos.running
+            || nixosInstaller.running || manjaroInstaller.running || opensuseInstaller.running || gentooInstaller.running || manager.busy
+    }
 
     var body: some View {
         NavigationView {
-            Form { content }
+            LRForm { content }
                 .navigationTitle(title)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(step == .done ? "Close" : "Later") { dismiss() }.disabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || manager.busy) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(step == .done ? "Close" : "Later") { dismiss() }.disabled(working != nil || installing) } }
         }
         .navigationViewStyle(.stack)
         .overlay(alignment: .bottom) { InstallProgressCard() }
-        .interactiveDismissDisabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || manager.busy)
+        .interactiveDismissDisabled(working != nil || installing)
         .onAppear(perform: resume)
         .fileImporter(isPresented: $steamOSImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
             switch result {
@@ -68,37 +75,83 @@ struct SetupWizardView: View {
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome:
-            Section { Text("LinuxRunner runs real ARM64 Linux programs on this iPhone with its own interpreter — no virtual machine.")
-                Text("Setup installs Linux, creates your account and prepares the graphical desktop. Everything can be changed later in Settings.").foregroundStyle(.secondary) }
-            if !manager.environments.isEmpty { Section { Text("Configure an existing environment or install another distribution. Your files and accounts are preserved.").font(.footnote) } }
-            Section { Button("Continue") { stepRaw = SetupStep.distribution.rawValue } }
+            Section {
+                VStack(spacing: 14) {
+                    LRIconTile(symbol: "terminal.fill", tint: .accentColor, size: 72)
+                    Text("Linux on your \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")").font(.title2.weight(.bold))
+                    Text("Setup installs a Linux distribution, creates your account and adds a desktop. You can change all of it later.")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity).padding(.vertical, 20)
+            } footer: {
+                if !manager.environments.isEmpty { Text("Distributions you already installed keep their files and accounts.") }
+            }
+            mainButton("Continue") { stepRaw = SetupStep.distribution.rawValue }
         case .distribution:
-            Section(footer: Text("Debian is recommended. Arch Linux ARM is a rolling release with pacman and experimental X11/Wayland desktops. Fedora offers experimental DNF userspace with a lightweight X11 desktop. Ubuntu Base uses APT; Pop!_OS and Zorin OS build on it, and Void Linux is an independent, very light rolling release. Kali Linux is the official Kali userspace with its Xfce desktop and optional standard tools; kernel-level features such as monitor-mode Wi-Fi, raw packet capture and kernel modules are not available on iOS. Alpine is small and mainly for the terminal. SteamOS ARM64 is experimental: it is installed from Valve's SteamFrame recovery image (not official SteamOS support; Steam games are not supported). Desktop compatibility varies.")) {
-                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.resolute.version) LTS (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
+            let installed = manager.environments.filter { ($0.flavor ?? $0.distributionID ?? "alpine") == distribution }
+            Section { ForEach(CatalogDistribution.all.filter { !$0.experimental }) { distributionRow($0) } }
+            Section { ForEach(CatalogDistribution.all.filter(\.experimental)) { distributionRow($0) } } header: { Text("Experimental") } footer: {
+                Text("iOS has no Linux kernel to change: kernel modules, raw packet capture and monitor-mode Wi-Fi do not work in any distribution.")
             }
-            let installed = manager.environments.filter { ($0.distributionID ?? "alpine") == distribution }
             if !installed.isEmpty {
-                Section("Already Installed") {
+                Section {
                     ForEach(installed) { environment in
-                        Button("Configure " + environment.name) { configureExisting(environment) }
+                        Button { configureExisting(environment) } label: { Label("Set Up \(environment.name)", systemImage: "wrench.and.screwdriver") }
                     }
-                    Text("Uses the existing environment, accounts and files. Switching environments takes effect after relaunch.").font(.footnote).foregroundStyle(.secondary)
-                }
+                } header: { Text("Already Installed") } footer: { Text("Uses the existing files and accounts. Changing distribution takes effect after LinuxRunner restarts.") }
             }
-            Section { Button(installed.isEmpty ? "Continue" : "Install Another Environment") { stepRaw = SetupStep.install.rawValue } }
+            mainButton(installed.isEmpty ? "Continue" : "Install Another") { stepRaw = SetupStep.install.rawValue }
         case .install: install
         case .relaunch:
-            Section { Text("Linux is installed and selected. Close LinuxRunner completely (swipe it away in the app switcher) and open it again — setup continues with your account.") }
-            Section { Text("iOS allows one Linux runtime per app launch, so this restart is needed once.").font(.footnote).foregroundStyle(.secondary) }
+            Section {
+                VStack(spacing: 14) {
+                    LRIconTile(symbol: "arrow.clockwise", tint: .accentColor, size: 64)
+                    Text("Close and reopen LinuxRunner").font(.title3.weight(.semibold))
+                    Text("Linux is installed. Swipe LinuxRunner away in the app switcher, then open it again. Setup continues with your account.")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
         case .account: account
         case .desktop: desktop
         case .done:
-            Section { Label("Linux is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("Add applications any time from Packages › App Catalog.").font(.footnote).foregroundStyle(.secondary) }
-            Section { Button { stepRaw = SetupStep.welcome.rawValue; setupRoot = ""; dismiss(); openDesktop() } label: { Label("Open Desktop", systemImage: "desktopcomputer").font(.headline) }.disabled(!LRRuntimeBridge.isRunning()) }
+            Section {
+                VStack(spacing: 14) {
+                    LRIconTile(symbol: "checkmark", tint: .lrGood, size: 64)
+                    Text("Linux is ready").font(.title3.weight(.semibold))
+                    Text("Find more programs in the App Store on Home.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+            if terminalOnly { mainButton("Done") { finish() } }
+            else { mainButton("Open Desktop", enabled: LRRuntimeBridge.isRunning()) { finish(); openDesktop() } }
         }
         if let working { Section { HStack(spacing: 12) { ProgressView(); Text(working) } } }
-        if let problem { Section { Text(problem).foregroundStyle(.red) } }
+        if let problem { Section { Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.lrWarning) } }
+    }
+    private func finish() { stepRaw = SetupStep.welcome.rawValue; setupRoot = ""; dismiss() }
+    /// One clear next step per page, full width under the content.
+    private func mainButton(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Section {
+            Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 36) }
+                .buttonStyle(.lrPrimary).disabled(!enabled)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        }
+    }
+    private func distributionRow(_ item: CatalogDistribution) -> some View {
+        let selected = distribution == item.id
+        return Button { distribution = item.id } label: {
+            HStack(spacing: 12) {
+                DistroBadge(distributionID: item.id, size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                        if item.recommended { StatusChip(text: "Recommended", color: .accentColor).fixedSize() }
+                    }
+                    Text(item.detail).font(.caption).foregroundColor(.secondary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3).foregroundColor(selected ? .accentColor : Color(.tertiaryLabel))
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var install: some View {
@@ -109,49 +162,33 @@ struct SetupWizardView: View {
         let download = distribution == "debian" ? (manifest?.downloadBytes ?? 0) : distribution == "fedora" ? FedoraImage.bytes : distribution == "kali" ? KaliImage.bytes : ["ubuntu", "pop", "zorin"].contains(distribution) ? UbuntuImage.base(for: UbuntuFlavor(rawValue: distribution)).bytes : distribution == "void" ? VoidImage.bytes : distribution == "nixos" ? ImageDistribution.nixos.bytes : distribution == "manjaro" ? ImageDistribution.manjaro.bytes : distribution == "opensuse" ? 41_000_000 : distribution == "gentoo" ? 247_000_000 : 0
         let installed = distribution == "debian" ? (manifest?.installedBytes ?? 0) : alpineBytes * 3
         Section("Storage") {
-            row("Download", distribution == "steamos" ? (steamManifest.flatMap { SteamOSInstaller.downloadedImage($0) } != nil ? "Already downloaded" : ByteCountFormatter.string(fromByteCount: steamManifest?.source?.bytes ?? 0, countStyle: .file) + " from Valve") : distribution == "arch" ? "Calculated from the signed package selection" : ["debian", "fedora", "kali", "ubuntu", "pop", "zorin", "void", "nixos", "manjaro", "opensuse", "gentoo"].contains(distribution) ? ByteCountFormatter.string(fromByteCount: download, countStyle: .file) : "None (included in the app)")
-            row(distribution == "debian" || distribution == "steamos" ? "Installed size" : "Installed size (estimate)", distribution == "steamos" ? ByteCountFormatter.string(fromByteCount: steamManifest?.installedBytes ?? 0, countStyle: .file) : distribution == "arch" ? "At least 1.5 GB free for base installation" : distribution == "void" ? "At least 1.5 GB free for base installation" : distribution == "nixos" ? "About 1.1 GB base; packages add more" : distribution == "manjaro" ? "At least 2 GB free for base installation" : distribution == "opensuse" ? "At least 1.5 GB free for base installation" : distribution == "gentoo" ? "About 1.5 GB base with the ebuild tree; at least 3 GB free" : distribution == "fedora" || ["ubuntu", "pop", "zorin"].contains(distribution) ? "At least 2 GB free for base installation" : distribution == "kali" ? "About 0.9 GB base; desktop about 2 GB more; standard tools about 6 GB more" : ByteCountFormatter.string(fromByteCount: installed, countStyle: .file))
-            row("Available", ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
+            row("Download", downloadText(download, steamManifest))
+            row("Installed size", installedText(installed, steamManifest))
+            row("Free space", ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
         }
         if distribution == "debian" {
-            Section {
-                if debian.running { Text(debian.message); ProgressView(value: debian.fraction); Button("Cancel", role: .destructive) { debian.cancel() } }
-                else { Button("Install Debian") { startInstall() }.disabled(free < max(Int64(1 << 30), download + installed)) }
-                if let failure = debian.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text("Official Debian packages, checked against Debian's signed index. The desktop, sound and account tools are added in the next steps.") }
+            installSection("Debian", debian.running, debian.message, debian.fraction, debian.failure, needs: max(Int64(1 << 30), download + installed), free: free,
+                           note: "Official Debian packages, checked against Debian's signed index. The desktop and sound are added in a later step.") { debian.cancel() }
         } else if distribution == "arch" {
-            Section {
-                if arch.running { Text(arch.message); ProgressView(value: arch.fraction); Button("Cancel", role: .destructive) { arch.cancel() } }
-                else { Button("Install Arch Linux ARM") { startInstall() }.disabled(free < Int64(1_500_000_000)) }
-                if let failure = arch.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text("Official signed Arch Linux ARM packages. Verified downloads are kept for retry. First-start configuration finishes before desktop packages are installed.") }
+            installSection("Arch Linux ARM", arch.running, arch.message, arch.fraction, arch.failure, needs: 1_500_000_000, free: free,
+                           note: "Official signed packages. Packages already downloaded are kept if you try again.") { arch.cancel() }
         } else if distribution == "fedora" {
-            Section {
-                if fedora.running { Text(fedora.message); ProgressView(value: fedora.fraction); Button("Cancel", role: .destructive) { fedora.cancel() } }
-                else { Button("Install Fedora Linux") { startInstall() }.disabled(free < Int64(2_000_000_000)) }
-                if let failure = fedora.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text("Authenticates Fedora's official AArch64 WSL userspace image; runs it with LinuxRunner, without WSL, a Linux kernel or systemd. The lightweight GTK/X11 desktop and experimental KDE Plasma are available. Fedora sound is not yet qualified.") }
+            installSection("Fedora", fedora.running, fedora.message, fedora.fraction, fedora.failure, needs: 2_000_000_000, free: free,
+                           note: "Fedora's official ARM64 image, checked against Fedora's signature. Sound is not tested on Fedora yet.") { fedora.cancel() }
         } else if distribution == "kali" {
-            Section {
-                if kali.running { Text(kali.message); ProgressView(value: kali.fraction); Button("Cancel", role: .destructive) { kali.cancel() } }
-                else { Button("Install Kali Linux") { startInstall() }.disabled(free < Int64(2_000_000_000)) }
-                if let failure = kali.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text("Kali's official ARM64 root filesystem (\(KaliImage.version)), checked against its published SHA-256; packages come from Kali's signed archive. The image's preset root and kali passwords are locked at first start; you create your own account next. Runs with LinuxRunner, without a Linux kernel or systemd.") }
+            installSection("Kali Linux", kali.running, kali.message, kali.fraction, kali.failure, needs: 2_000_000_000, free: free,
+                           note: "Kali's official ARM64 image (\(KaliImage.version)), checked against its published checksum. The preset passwords are locked; you create your own account next.") { kali.cancel() }
         } else if ["ubuntu", "pop", "zorin"].contains(distribution) {
             let flavor = UbuntuFlavor(rawValue: distribution)
-            Section {
-                if ubuntu.running { Text(ubuntu.message); ProgressView(value: ubuntu.fraction); Button("Cancel", role: .destructive) { ubuntu.cancel() } }
-                else { Button("Install \(flavor?.name ?? "Ubuntu")") { startInstall() }.disabled(free < Int64(2_000_000_000)) }
-                if let failure = ubuntu.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text(flavor.map { "\($0.name) \($0.version) is Ubuntu 24.04 with \($0.vendor) on top. LinuxRunner installs Canonical's official Ubuntu Base ARM64 (verified against its signed checksum), then adds \($0.vendor) (verified with its signing key) during desktop setup." } ?? "Official Ubuntu \(UbuntuImage.resolute.version) LTS Base ARM64, verified against Canonical's signed checksum. GNOME, Xfce, MATE, Cinnamon and Budgie can be added in a later step.") }
+            installSection(flavor?.name ?? "Ubuntu", ubuntu.running, ubuntu.message, ubuntu.fraction, ubuntu.failure, needs: 2_000_000_000, free: free,
+                           note: flavor.map { "Ubuntu 24.04 from Canonical, checked against its signed checksum. \($0.vendor) is added with the desktop in a later step." }
+                               ?? "Ubuntu \(UbuntuImage.resolute.version) LTS from Canonical, checked against its signed checksum.") { ubuntu.cancel() }
         } else if distribution == "void" {
-            Section {
-                if voidInstaller.running { Text(voidInstaller.message); ProgressView(value: voidInstaller.fraction); Button("Cancel", role: .destructive) { voidInstaller.cancel() } }
-                else { Button("Install Void Linux") { startInstall() }.disabled(free < Int64(1_500_000_000)) }
-                if let failure = voidInstaller.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { startInstall() } }
-            } footer: { Text("Void Linux's official ARM64 ROOTFS (\(VoidImage.version)), checked against Void's signed checksum; packages come from Void's signed xbps repositories. The image's preset root password is locked at first start; you create your own account next. Runs with LinuxRunner, without a Linux kernel or runit.") }
+            installSection("Void Linux", voidInstaller.running, voidInstaller.message, voidInstaller.fraction, voidInstaller.failure, needs: 1_500_000_000, free: free,
+                           note: "Void's official ARM64 image (\(VoidImage.version)), checked against its signed checksum. The preset password is locked; you create your own account next.") { voidInstaller.cancel() }
         } else if let installer = imageInstaller {
-            ImageInstallSection(installer: installer, free: free, note: ["gentoo"].contains(distribution) ? " Terminal environment; desktops are not offered on \(installer.image.name) yet." : "") { startInstall() }
+            installSection(installer.image.name, installer.running, installer.message, installer.fraction, installer.failure, needs: installer.image.minimumFree, free: free,
+                           note: installer.image.source + (distribution == "gentoo" ? " Terminal only; no desktop yet." : "")) { installer.cancel() }
         } else if distribution == "steamos" {
             Section {
                 Text(steamos.message)
@@ -170,12 +207,59 @@ struct SetupWizardView: View {
                             .disabled(steamManifest == nil || free < (steamManifest?.requiredFreeBytes ?? Int64.max))
                     }
                 }
-                if let failure = steamos.failure { Text(failure).foregroundStyle(.red) }
+                if let failure = steamos.failure { Text(failure).foregroundStyle(.lrBad) }
                 if steamManifest == nil { Text("This build has no supported SteamOS manifest.").foregroundStyle(.secondary) }
-            } footer: { Text("Downloads Valve's SteamFrame recovery image from Valve's server, checks its published SHA-256, and installs its ARM64 system with a terminal and the Plasma X11 desktop. Two display packages (x11vnc, libvncserver) come from Arch Linux ARM with pinned checksums. The download is removed after installation. Keep LinuxRunner open while it installs.") }
+            } footer: { Text("Valve's own ARM64 recovery image, checked against its published checksum, with the Plasma desktop. Not an official SteamOS port; Steam games do not run. Keep LinuxRunner open while it installs.") }
         } else if distribution == "alpine" {
-            Section { if manager.busy { ProgressView("Unpacking Alpine Linux…") } else { Button("Install Alpine") { startInstall() } }
-                if let error = manager.error { Text(error).foregroundStyle(.red) } }
+            if manager.busy { Section { HStack(spacing: 12) { ProgressView(); Text("Unpacking Alpine Linux…") } } }
+            else {
+                if let error = manager.error { Section { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.lrWarning) } }
+                mainButton("Install Alpine Linux") { startInstall() }
+            }
+        }
+    }
+
+    /// The same install page for every distribution: one button, then progress.
+    @ViewBuilder private func installSection(_ name: String, _ running: Bool, _ message: String, _ fraction: Double, _ failure: String?,
+                                             needs: Int64, free: Int64, note: String, cancel: @escaping () -> Void) -> some View {
+        if running {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack { Text("Installing \(name)").font(.headline); Spacer(); Text("\(Int(fraction * 100))%").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+                    ProgressView(value: min(max(fraction, 0), 1))
+                    Text(message).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(.vertical, 6)
+                Button("Cancel", role: .destructive, action: cancel)
+            } footer: { Text("Keep LinuxRunner open until it finishes.") }
+        } else {
+            if let failure { Section { Label(failure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.lrWarning) } }
+            Section {
+                if free < needs {
+                    Label("Not enough free space: \(ByteCountFormatter.string(fromByteCount: needs, countStyle: .file)) needed.", systemImage: "internaldrive").font(.footnote).foregroundStyle(.lrWarning)
+                }
+            } footer: { Text(note) }
+            mainButton(failure == nil ? "Install \(name)" : "Try Again", enabled: free >= needs) { startInstall() }
+        }
+    }
+    private func downloadText(_ bytes: Int64, _ steam: SteamOSManifest?) -> String {
+        switch distribution {
+        case "alpine": return "None, included in the app"
+        case "arch": return "Shown when it starts"
+        case "steamos":
+            if steam.flatMap({ SteamOSInstaller.downloadedImage($0) }) != nil { return "Already downloaded" }
+            return ByteCountFormatter.string(fromByteCount: steam?.source?.bytes ?? 0, countStyle: .file)
+        default: return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+    }
+    private func installedText(_ bytes: Int64, _ steam: SteamOSManifest?) -> String {
+        switch distribution {
+        case "debian", "alpine": return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        case "steamos": return ByteCountFormatter.string(fromByteCount: steam?.installedBytes ?? 0, countStyle: .file)
+        case "nixos": return "About 1.1 GB"
+        case "gentoo": return "About 1.5 GB"
+        case "kali": return "About 0.9 GB"
+        case "arch", "void", "opensuse": return "Needs 1.5 GB free"
+        default: return "Needs 2 GB free"
         }
     }
 
@@ -194,10 +278,10 @@ struct SetupWizardView: View {
                 SecureField("Password", text: $password).textContentType(.newPassword)
                 SecureField("Confirm password", text: $confirmation).textContentType(.newPassword)
                 Toggle("Administrator (can use sudo)", isOn: $administrator)
-                Button("Create Account") { createAccount() }.disabled(working != nil || username.isEmpty || password.isEmpty || password != confirmation)
-                if !confirmation.isEmpty && password != confirmation { Text("The passwords do not match.").font(.footnote).foregroundStyle(.orange) }
+                Button { createAccount() } label: { Text("Create Account").fontWeight(.semibold).frame(maxWidth: .infinity) }.disabled(working != nil || username.isEmpty || password.isEmpty || password != confirmation)
+                if !confirmation.isEmpty && password != confirmation { Text("The passwords do not match.").font(.footnote).foregroundStyle(.lrWarning) }
             }
-            Section { Text("Lowercase letters, digits, - and _. LinuxRunner stores only Linux's own password hash, never the password.").font(.footnote).foregroundStyle(.secondary) }
+            Section { Text("Usernames use lowercase letters, digits, - and _. Linux stores only a hash of the password.").font(.footnote).foregroundStyle(.secondary) }
         }
     }
 
@@ -205,13 +289,18 @@ struct SetupWizardView: View {
         if LRRuntimeBridge.activeEnvironmentIsSteamOS() {
             Section {
                 Label("SteamOS Plasma X11", systemImage: "desktopcomputer")
-                Text("SteamOS includes the Plasma desktop; LinuxRunner adds its display bridge. This experiment uses software rendering.")
-                if desktopReady { Label("Desktop components checked", systemImage: "checkmark"); Button("Continue") { stepRaw = SetupStep.done.rawValue } }
+                Text("SteamOS comes with the Plasma desktop.")
+                if desktopReady { Label("Desktop components checked", systemImage: "checkmark"); Button("Continue") { terminalOnly = false; stepRaw = SetupStep.done.rawValue } }
                 else { Button("Check SteamOS Desktop") { prepareDesktop() }.disabled(working != nil) }
             }
+        } else if DesktopCatalog.offered(DesktopCatalog.activeDistribution()).isEmpty {
+            Section {
+                Label("\(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution())) is terminal only", systemImage: "terminal")
+            } footer: { Text("No desktop works on it in LinuxRunner yet.") }
+            mainButton("Continue") { terminalOnly = true; stepRaw = SetupStep.done.rawValue }
         } else {
         let distro = DesktopCatalog.activeDistribution()
-        Section(header: Text("Choose a Desktop"), footer: Text("Each desktop comes from \(DesktopCatalog.distributionName(distro))'s own packages (network needed). The display, input and file-sharing components every desktop uses are installed first. You can add or switch desktops later in Settings › Desktop Environment; existing settings and files are kept.")) {
+        Section(header: Text("Choose a Desktop"), footer: Text("The first installation takes longer: it also adds what every desktop needs. You can add or switch desktops later in Settings.")) {
             // Only desktops this distribution can install and start are listed.
             ForEach(DesktopCatalog.options.filter { DesktopCatalog.unavailableReason($0.id, distro) == nil }) { option in desktopChoiceRow(option, distro: distro) }
         }
@@ -229,17 +318,18 @@ struct SetupWizardView: View {
                 HStack { ProgressView(); Text(working).font(.callout) }
             } else if desktopReady && DesktopCatalog.isInstalled(chosen.id) {
                 Label("\(chosen.title) is installed and selected", systemImage: "checkmark.circle.fill")
-                Button("Continue") { stepRaw = SetupStep.done.rawValue }
+                Button("Continue") { terminalOnly = false; stepRaw = SetupStep.done.rawValue }
             } else {
                 Button(DesktopCatalog.isInstalled(chosen.id) && desktopReady ? "Use \(chosen.title)" : "Install \(chosen.title)") { installChosenDesktop() }
                     .disabled(DesktopCatalog.unavailableReason(chosen.id, distro) != nil)
                 if problem != nil { Button("Retry") { installChosenDesktop() } }
+                Button("Skip, Use the Terminal Only") { problem = nil; terminalOnly = true; stepRaw = SetupStep.done.rawValue }.foregroundColor(.secondary)
             }
         } footer: {
-            if problem != nil { Text("The package log is kept; Settings › Repair Center can check and repair the package database without deleting your files.") }
+            if problem != nil { Text("Package Tools (in Distributions, under this distribution) can check and repair packages without deleting your files.") }
         }
         if distro == "kali" && desktopReady {
-            Section(header: Text("Kali Tools (Optional)"), footer: Text("Kali's standard tool selection (kali-linux-default) from Kali's signed archive: about 1.5 GB to download and 6 GB installed. Tools that need kernel access, such as monitor-mode Wi-Fi, raw packet capture or kernel modules, install but cannot use those features on iOS.")) {
+            Section(header: Text("Kali Tools (Optional)"), footer: Text("Kali's standard tools: about 1.5 GB to download, 6 GB installed. Monitor-mode Wi-Fi and raw packet capture do not work on iOS.")) {
                 if LRRuntimeBridge.kaliToolsInstalled() || extraDesktops.contains("kali-tools") { Label("Kali standard tools installed", systemImage: "checkmark") }
                 else {
                     Button("Install Kali Standard Tools") {
@@ -268,10 +358,10 @@ struct SetupWizardView: View {
                             Text(badge).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Capsule().fill((badge == "Recommended" ? Color.accentColor : Color.secondary).opacity(0.15)))
                         }
-                        if DesktopCatalog.isInstalled(option.id) && desktopReady { Text("Installed").font(.caption2).foregroundStyle(.green) }
+                        if DesktopCatalog.isInstalled(option.id) && desktopReady { Text("Installed").font(.caption2).foregroundStyle(.lrGood) }
                     }
                     Text(option.detail).font(.caption).foregroundStyle(.secondary)
-                    if let reason { Label(reason, systemImage: "info.circle").font(.caption).foregroundStyle(.orange) }
+                    if let reason { Label(reason, systemImage: "info.circle").font(.caption).foregroundStyle(.lrWarning) }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -293,13 +383,13 @@ struct SetupWizardView: View {
     private func configureExisting(_ environment: LinuxEnvironment) {
         problem = nil; desktopReady = false
         setupRoot = environment.rootfsName
-        distribution = environment.distributionID ?? "alpine"
+        distribution = environment.flavor ?? environment.distributionID ?? "alpine"
         LRRuntimeBridge.setNextRootName(environment.rootfsName)
         stepRaw = manager.active(environment) ? SetupStep.account.rawValue : SetupStep.relaunch.rawValue
     }
 
     private func startInstall() {
-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
+        guard !installing else { return }
         problem = nil
         let known = Set(manager.environments.map(\.rootfsName))
         let finish: (String) -> Void = { root in
@@ -331,7 +421,7 @@ struct SetupWizardView: View {
     }
 
     private func installSteamOSFromValve() {
-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
+        guard !installing else { return }
         problem = nil
         steamos.installFromValve { environment in
             manager.acceptInstalled(environment)
@@ -342,7 +432,7 @@ struct SetupWizardView: View {
     }
 
     private func installSteamOS(from source: URL) {
-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
+        guard !installing else { return }
         problem = nil
         steamos.install(source: source) { environment in
             manager.acceptInstalled(environment)
@@ -456,6 +546,21 @@ enum DesktopCatalog {
         if d == "ubuntu", let flavor = LRRuntimeBridge.activeFlavor().flatMap(UbuntuFlavor.init(rawValue:)) { return flavor.name }
         switch d { case "debian": return "Debian"; case "ubuntu": return "Ubuntu"; case "arch": return "Arch Linux ARM"; case "fedora": return "Fedora"; case "kali": return "Kali Linux"; case "void": return "Void Linux"; case "nixos": return "NixOS"; case "manjaro": return "Manjaro ARM"; case "opensuse": return "openSUSE Tumbleweed"; case "gentoo": return "Gentoo"; default: return "Alpine Linux" }
     }
+    /// The package manager's name, whether package-manager.sh can drive it (App
+    /// Store, Package Tools), and how to install a package in the terminal.
+    static func packages(_ d: String) -> (name: String, supported: Bool, install: String) {
+        if LRRuntimeBridge.activeEnvironmentIsSteamOS() { return ("pacman", false, "") }
+        switch d {
+        case "debian", "ubuntu", "kali": return ("APT", true, "sudo apt install")
+        case "arch", "manjaro": return ("pacman", true, "sudo pacman -S")
+        case "fedora": return ("DNF", true, "sudo dnf install")
+        case "void": return ("XBPS", false, "sudo xbps-install -S")
+        case "opensuse": return ("Zypper", false, "sudo zypper install")
+        case "nixos": return ("Nix", false, "nix-env -iA nixos.")
+        case "gentoo": return ("Portage", false, "sudo emerge")
+        default: return ("APK", true, "apk add")
+        }
+    }
     /// Desktops verified to install, start and take input in LinuxRunner on
     /// each distribution (Ubuntu-based flavors separately). Anything else is
     /// not offered, so nobody downloads a desktop that will not start.
@@ -529,16 +634,3 @@ enum DesktopCatalog {
 
 
 /// Install section for distributions that come from one official image.
-private struct ImageInstallSection: View {
-    @ObservedObject var installer: ImageDistroInstaller
-    let free: Int64
-    let note: String
-    let start: () -> Void
-    var body: some View {
-        Section {
-            if installer.running { Text(installer.message); ProgressView(value: installer.fraction); Button("Cancel", role: .destructive) { installer.cancel() } }
-            else { Button("Install \(installer.image.name)") { start() }.disabled(free < installer.image.minimumFree) }
-            if let failure = installer.failure { Text(failure).foregroundStyle(.red); Button("Try Again") { start() } }
-        } footer: { Text(installer.image.source + note) }
-    }
-}

@@ -67,6 +67,19 @@ struct LinuxEnvironment: Codable, Identifiable {
         LinuxApplication(name: "System information", command: "/bin/uname", arguments: ["-a"])
     ]
     // State and storage are measured at runtime, never restored as Running.
+
+    /// Catalogs written by earlier versions hold test-report wording; show the
+    /// same state in plain words.
+    static func plainState(_ value: String) -> String {
+        if value.hasPrefix("Imported") { return "Waiting for its first start" }
+        if value.hasPrefix("Runtime running") { return "Started normally" }
+        if value.hasPrefix("Base packages configured") { return "Set up" }
+        if value.hasPrefix("First-start configuration") { return "First start not finished" }
+        if value.hasPrefix("Components verified") || value.hasPrefix("X11 components") { return "Installed" }
+        if value.hasPrefix("Desktop profile requires") { return "Needs repair" }
+        if value.hasPrefix("Plasma X11") { return "Plasma included" }
+        return value
+    }
 }
 
 enum LinuxDisplayMode: String, Codable { case terminal, application }
@@ -80,6 +93,45 @@ struct LinuxPackageRecord: Identifiable {
             guard fields.count >= 4, PackageOperation.validName(fields[0]), seen.insert(fields[0]).inserted else { return nil }
             return Self(name: fields[0], version: fields[1], architecture: fields[2], status: fields[3], summary: fields.count > 4 ? fields[4] : "")
         }
+    }
+}
+/// Words as a terminal splits them: spaces separate, quotes and backslashes
+/// keep a space inside a word. Nothing is expanded ($HOME, *, ~ stay as typed).
+/// nil when a quote is not closed.
+enum CommandWords {
+    /// iOS keyboards type curly quotes; treat them as the plain ones.
+    private static func plain(_ c: Character) -> Character {
+        switch c { case "\u{201C}", "\u{201D}": return "\""; case "\u{2018}", "\u{2019}": return "'"; default: return c }
+    }
+    static func split(_ text: String) -> [String]? {
+        var words: [String] = [], word = "", open = false, quote: Character?, escaped = false
+        for c in text {
+            if escaped { word.append(c); escaped = false; continue }
+            if let q = quote {
+                if plain(c) == q { quote = nil } else if c == "\\" && q == "\"" { escaped = true } else { word.append(c) }
+                continue
+            }
+            switch plain(c) {
+            case "\"": quote = "\""; open = true
+            case "'": quote = "'"; open = true
+            case "\\": escaped = true; open = true
+            case " ", "\t", "\n": if open || !word.isEmpty { words.append(word) }; word = ""; open = false
+            default: word.append(c)
+            }
+        }
+        guard quote == nil, !escaped else { return nil }
+        if open || !word.isEmpty { words.append(word) }
+        return words
+    }
+    /// NAME=value words; nil when one of them has no name.
+    static func variables(_ text: String) -> [String: String]? {
+        guard let words = split(text) else { return nil }
+        var result: [String: String] = [:]
+        for word in words {
+            guard let equals = word.firstIndex(of: "="), equals != word.startIndex else { return nil }
+            result[String(word[..<equals])] = String(word[word.index(after: equals)...])
+        }
+        return result
     }
 }
 enum PackageOperation {

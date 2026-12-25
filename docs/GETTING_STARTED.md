@@ -128,7 +128,7 @@ Choose **Open Desktop** at the end of setup or on Home. A running session may in
 | Keyboard button and modifier bar | Show the on-screen keyboard; send Esc, Tab, Shift, Ctrl, Alt and Super. |
 | Hardware keyboard / supported mouse or trackpad | Forward the input delivered by iOS/iPadOS. Behavior depends on the accessory and platform settings. |
 | **Desktop → Desktop Settings… → Display → Fit** / **Actual Size** | Change viewer scaling. |
-| **Desktop Settings… → Display → Resolution & Viewer Preferences** | Select a window-sized Linux resolution for the next session start. |
+| **Desktop Settings… → Display → Resolution & Gestures** | Select a window-sized Linux resolution for the next session start. |
 | **Done** | Return to LinuxRunner while retaining the current desktop session. |
 | **Sessions → Resume Desktop** | Reattach to a live session. |
 | **Stop Desktop** | End the desktop and its applications; save documents first. |
@@ -143,7 +143,7 @@ Closing the viewer is different from stopping the desktop. iOS/iPadOS may suspen
 
 ## 12. Install and Launch Applications
 
-Use **Home → App Manager**, or **Distributions → <active environment> → Install, Manage and Repair Applications**. Search, inspect package details and review the proposed transaction. The App Catalog is a convenience list, not a guarantee that every listed application works in every distribution.
+Use **Home → App Store**. Search, read the package details and review the proposed changes before they are applied. The apps shown first are a convenience list, not a guarantee that each one works in every distribution. The App Store works with APT, pacman, DNF and APK; on Void, openSUSE, NixOS and Gentoo install packages in the terminal. Single package commands and repair are under **Distributions → your distribution → Package Tools**.
 
 For a small command-line example, install `nano`. These commands change packages and require an administrator account; review each package manager's confirmation:
 
@@ -186,6 +186,6 @@ Application compatibility varies by distribution, package version and workload. 
 
 For the accelerated path, use **Settings → Graphics → Linux GPU Device → GPU → Metal GPU · Experimental**. Fully close/reopen the app, then check **Active renderer**. Automatic starts the virtual GPU with Linux and falls back to software rendering if it cannot start. See [graphics and performance](PERFORMANCE.md).
 
-For an external display, enable **Settings → Devices → External Desktop Output**, connect a compatible wired/AirPlay display, open the desktop and choose **Desktop → Use iPhone as Trackpad**. Independent controls require a separate iOS external scene. [Display guide](NETWORKING_AND_DISPLAYS.md)
+For an external display, enable **Settings → Devices → Use a Connected Display**, connect a compatible wired/AirPlay display, open the desktop and choose **Desktop → Use This Device as Trackpad**. Independent controls require a separate iOS external scene. [Display guide](NETWORKING_AND_DISPLAYS.md)
 
-JIT is optional. The interpreter works without activation. Enable **Settings → Advanced → Developer Mode** to inspect **Execution Engine / StikDebug**, actual status and activation controls. Availability depends on signing and OS restrictions; a compiled JIT does not imply permission to execute it.
+JIT is optional. The interpreter works without activation. **Settings → JIT** shows its status and the activation controls. Availability depends on signing and OS restrictions; a compiled JIT does not imply permission to execute it.

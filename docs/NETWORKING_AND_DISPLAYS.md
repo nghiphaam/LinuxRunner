@@ -5,9 +5,9 @@
 LinuxRunner can present its Linux desktop on a compatible external screen and use the phone as a control surface. This is LinuxRunner's runtime and iOS display integration, not Android or Samsung DeX.
 
 1. Connect a display using a cable/adapter supported by the device. For wireless output, connect both ends to the same Wi-Fi and use **iOS Control Center → Screen Mirroring** to choose an AirPlay receiver; enter any receiver passcode in iOS.
-2. Enable **Settings → Devices → External Desktop Output**. The page includes **Connect Wirelessly with AirPlay…** under **External Monitor · USB-C or AirPlay**.
+2. Enable **Settings → Devices → Use a Connected Display**. The page includes **Connect Wirelessly with AirPlay…** under **External Monitor · USB-C or AirPlay**.
 3. Use **Home → Open Desktop** or **Resume Desktop**.
-4. Open **Desktop → Use iPhone as Trackpad** in the viewer. The action enables external output and waits for a separate scene and a desktop frame. It can start/reconnect the session when needed.
+4. Open **Desktop → Use This Device as Trackpad** in the viewer. The action enables external output and waits for a separate scene and a desktop frame. It can start/reconnect the session when needed.
 5. While waiting, choose **Cancel Trackpad Connection** to cancel. While active, **Show Desktop on This Device** returns the desktop to the phone's viewer.
 
 The trackpad supports slide-to-move, tap-to-click, hold-and-slide dragging, two-finger scrolling and two-finger right click. The on-screen keyboard/modifier controls remain available. Supported hardware keyboards, mice and trackpads use the input supplied by iOS/iPadOS. Sensitivity controls are under **Desktop Settings… → Input**.
@@ -16,7 +16,7 @@ The trackpad supports slide-to-move, tap-to-click, hold-and-slide dragging, two-
 
 A separate external scene is required for the display to show the desktop while the phone shows independent controls. If iOS supplies plain mirroring, both screens show the same view. Receiver compatibility, latency and resolution depend on the platform and connection; Miracast-only receivers are unsupported. The supplied external-display photo demonstrates the workflow, not qualification of every receiver.
 
-**Desktop → Desktop Settings… → Display** provides Fit, Actual Size, Full Screen, external-output status and **Resolution & Viewer Preferences**. Scaling changes immediately; guest resolution changes apply on the next desktop start. Save work before restarting. The default is landscape 960 × 540. Reported iOS screen modes/maximum refresh are host capabilities, not measured Linux FPS. LinuxRunner displays one Linux output rather than an extended multi-monitor guest desktop.
+**Desktop → Desktop Settings… → Display** provides Fit, Actual Size, Full Screen, external-output status and **Resolution & Gestures**. Scaling changes immediately; guest resolution changes apply on the next desktop start. Save work before restarting. The default is landscape 960 × 540. Reported iOS screen modes/maximum refresh are host capabilities, not measured Linux FPS. LinuxRunner displays one Linux output rather than an extended multi-monitor guest desktop.
 
 **Done** detaches the viewer while retaining the session. iOS suspension/termination still applies. Reconnect rather than creating another desktop if the original is alive. [Desktop controls](DESKTOP_CONTROLS.md)
 

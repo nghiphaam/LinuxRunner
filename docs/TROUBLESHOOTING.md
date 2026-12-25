@@ -4,13 +4,13 @@ Preserve your environment first. Do not uninstall LinuxRunner, delete its root f
 
 ## Find Repair and Diagnostic Controls
 
-For the active environment, open **Home → App Manager**. The equivalent path is **Distributions → <environment> → Install, Manage and Repair Applications**.
+Open **Distributions → the running distribution → Package Tools**. (Not available on Void, openSUSE, NixOS and Gentoo: use their own package manager in the terminal.)
 
 In **Repair Center**:
 
-1. Run **Diagnose Package State** and **Check Dependencies** first.
+1. Run **Check for Problems** and **Check Dependencies** first.
 2. Review the terminal output.
-3. If needed, select **Check / Repair Package State** and review its confirmation. Debian also has **Configure Interrupted Debian Packages**.
+3. If needed, select **Repair Packages** and review its confirmation. Debian also has **Finish Interrupted Installation**.
 
 Repair executes distribution package tools and maintainer scripts. Its metadata checkpoint is not a complete filesystem backup or automatic rollback.
 
@@ -42,7 +42,7 @@ The copy grows with the difference between the two systems, to several gigabytes
 
 ## Desktop Installation Problems or Missing Dependencies
 
-Use **Distributions → your distribution → Continue Setup → Install Desktop Components**, or **Desktop → Desktop Settings… → Desktop Session → Install / Repair Desktop Components**. Keep the app open during installation. **Details** and **GUI Logs** show the failing component/package step.
+Use **Distributions → your distribution → Continue Setup → Install Desktop Components**, or **Desktop → Desktop Settings… → Advanced → Install or Repair Desktop Components**. Keep the app open during installation. **Details** and **GUI Logs** show the failing component/package step.
 
 Try LinuxRunner Desktop or LXQt before a more demanding desktop. **Settings → Desktop Environment** offers the current installation controls. Debian Enlightenment is disabled because it stops at the splash screen. Alpine's desktop path has less coverage.
 
@@ -82,7 +82,7 @@ iOS/iPadOS may suspend or terminate LinuxRunner. Keep Screen Awake prevents idle
 
 ## Input or iPad Display Problems
 
-Try **Fit to Screen** and **Actual Size** for viewer scaling. **Desktop Settings… → Display → Resolution & Viewer Preferences** chooses a Linux resolution when a new session starts; save work before restarting. Use the on-screen keyboard/modifier bar to distinguish accessory input problems from Linux application behavior.
+Try **Fit to Screen** and **Actual Size** for viewer scaling. **Desktop Settings… → Display → Resolution & Gestures** chooses a Linux resolution when a new session starts; save work before restarting. Use the on-screen keyboard/modifier bar to distinguish accessory input problems from Linux application behavior.
 
 For pointer issues, inspect **Settings → Devices** and its mouse settings. Report whether input came from touch, mouse, trackpad or a hardware keyboard. iPad support has been physically tested. Include model, iPadOS version, orientation and window size when reporting a layout problem.
 
@@ -100,8 +100,8 @@ The app may use an App Group container or private application storage, depending
 
 ## Collect Logs and Report a Problem
 
-- **Settings → Advanced → Export Open Desktop Report** collects startup/session and related diagnostics.
-- **Home → App Manager → Diagnostics → Export Diagnostic Report** provides package/runtime information.
+- **Settings → Storage & Maintenance → Export Desktop Report** collects startup/session and related diagnostics.
+- **Distributions → the running distribution → Package Tools → Export Report** provides package/runtime information.
 - **Home → View Crash Reports** shows recorded Linux application crashes.
 
 Review exported files before sharing. Automatic redaction is useful but cannot guarantee that logs, filenames, screenshots or program output contain no private information. Remove messages, account identifiers, addresses, tokens and sensitive paths. Keep the original privately if further diagnosis is needed.
@@ -128,8 +128,8 @@ Use **Settings → Graphics → Linux GPU Device → GPU → Metal GPU · Experi
 
 ## JIT Is Unavailable
 
-JIT is optional. Keep using Interpreter if iOS refuses executable memory. Under **Settings → Advanced**, enable **Developer Mode**, then inspect **Execution Engine / StikDebug → JIT Status** and the running backend. Debugger attachment and a JIT-capable build alone do not prove translated blocks are running. Signing, OS and activation-method restrictions apply; do not remove the app or its Linux data to obtain JIT.
+JIT is optional. Keep using Interpreter if iOS refuses executable memory. **Settings → JIT** shows its status and the running backend. Debugger attachment and a JIT-capable build alone do not prove translated blocks are running. Signing, OS and activation-method restrictions apply; do not remove the app or its Linux data to obtain JIT.
 
 ## External Display Shows the Wrong View
 
-Enable **Settings → Devices → External Desktop Output**, connect a supported display/receiver and use **Desktop → Use iPhone as Trackpad**. A separate iOS external scene and the first desktop frame are required. Plain mirroring shows the phone's view and cannot provide independent controls. Cancel a waiting trackpad connection if needed, then check the receiver/platform connection. [External display guide](NETWORKING_AND_DISPLAYS.md)
+Enable **Settings → Devices → Use a Connected Display**, connect a supported display/receiver and use **Desktop → Use This Device as Trackpad**. A separate iOS external scene and the first desktop frame are required. Plain mirroring shows the phone's view and cannot provide independent controls. Cancel a waiting trackpad connection if needed, then check the receiver/platform connection. [External display guide](NETWORKING_AND_DISPLAYS.md)

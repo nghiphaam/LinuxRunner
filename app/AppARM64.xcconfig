@@ -46,6 +46,8 @@ HEADER_SEARCH_PATHS = $(inherited) $(LINUXRUNNER_VIRGL_HEADERS_$(LINUXRUNNER_VIR
 
 // Separate original LinuxRunner icon; inherited assets/licenses remain intact.
 ASSETCATALOG_COMPILER_APPICON_NAME = LinuxRunnerAppIcon
+// AccentColor (from the app icon) tints every control, also in UIKit screens.
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
 
 // Optional public-API framebuffer presentation, not guest GPU translation.
 OTHER_LDFLAGS = $(inherited) -framework Metal -framework MetalKit -lc++ "$(SRCROOT)/build/shader-compiler/$(PLATFORM_NAME)/liblrshader.a" "$(SRCROOT)/build/lr-pairing/liblr_pairing.a" -framework Security -framework SystemConfiguration $(LINUXRUNNER_VIRGL_LDFLAGS_$(LINUXRUNNER_VIRGL))

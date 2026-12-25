@@ -635,7 +635,7 @@ session_failed:
             b.titleLabel.font = [UIFont systemFontOfSize:label.length > 3 ? 13 : label.length > 2 ? 14 : 17 weight:UIFontWeightSemibold];
             b.titleLabel.adjustsFontSizeToFitWidth = YES; b.titleLabel.minimumScaleFactor = 0.7;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-            [b setTitleColor:UIColor.systemBlueColor forState:UIControlStateSelected];
+            [b setTitleColor:[UIColor colorNamed:@"AccentColor"] ?: UIColor.systemBlueColor forState:UIControlStateSelected];
             b.accessibilityIdentifier = [@"Term " stringByAppendingString:label];
             [b addTarget:self action:@selector(linuxKey:) forControlEvents:UIControlEventTouchUpInside];
             if ([label isEqualToString:@"CTRL"]) self.termView.controlKey = b;

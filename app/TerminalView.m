@@ -62,6 +62,7 @@ struct rowcol {
 @property UIEditMenuInteraction *terminalEditMenu API_AVAILABLE(ios(16.0));
 
 @property LRTypedText *typed;
+@property (nullable) NSString *selectedText;   // in the terminal page, for Copy
 
 @property struct rowcol floatingCursor;
 @property CGSize floatingCursorSensitivity;
@@ -167,6 +168,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 
     _terminal = terminal;
     [self.typed reset];
+    self.selectedText = nil;
     self.typed.changedByUs = YES;
     [self typedTextChanged];
     if (_terminal == nil)

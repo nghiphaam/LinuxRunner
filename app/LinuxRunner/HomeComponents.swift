@@ -1,10 +1,100 @@
 import SwiftUI
+import Combine
 import os
 import CryptoKit
 import dnssd
 import Network
 import UserNotifications
 import AVFoundation
+
+// MARK: - Colours
+// Everything comes from the app icon: its navy night, the sky blue of the
+// prompt and the aqua cursor. The accent (Assets, AccentColor) means "tap here"
+// or "selected" and nothing else; plain icons use the text colour. Text on an
+// accent fill is LR.onAccent, never white: white on sky blue cannot be read.
+enum LR {
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        func color(_ hex: UInt32) -> UIColor {
+            UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        }
+        let day = color(light), night = color(dark)
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? night : day })
+    }
+    static let background = adaptive(0xEEF3F9, 0x0A121E)
+    static let surface = adaptive(0xFFFFFF, 0x142032)
+    /// Fills on a surface: icon tiles, inner rows, unselected chips.
+    static let raised = adaptive(0xE3EBF5, 0x1F2F46)
+    static let onAccent = adaptive(0xFFFFFF, 0x08192B)
+    static let cursor = adaptive(0x0E7C93, 0x8CE0F0)
+    static let good = adaptive(0x0F7552, 0x63D6A6)
+    static let warning = adaptive(0x8F5200, 0xF3B861)
+    static let bad = adaptive(0xBE2F28, 0xFF8A80)
+}
+extension Color {
+    static var lrGood: Color { LR.good }
+    static var lrWarning: Color { LR.warning }
+    static var lrBad: Color { LR.bad }
+}
+extension ShapeStyle where Self == Color {
+    static var lrGood: Color { LR.good }
+    static var lrWarning: Color { LR.warning }
+    static var lrBad: Color { LR.bad }
+}
+
+/// Filled (the one main action) and quiet buttons.
+struct LRButtonStyle: ButtonStyle {
+    var primary = true
+    var tint: Color = .accentColor
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary, tint: tint) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let primary: Bool
+        let tint: Color
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
+        private var colour: Color { configuration.role == .destructive ? LR.bad : tint }
+        var body: some View {
+            let small = size == .small || size == .mini
+            configuration.label
+                .foregroundColor(primary ? LR.onAccent : colour)
+                .padding(.horizontal, small ? 11 : 14).padding(.vertical, small ? 6 : 8)
+                .background(RoundedRectangle(cornerRadius: small ? 10 : 12, style: .continuous).fill(primary ? colour : LR.raised))
+                .contentShape(Rectangle())
+                .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+        }
+    }
+}
+extension ButtonStyle where Self == LRButtonStyle {
+    static var lrPrimary: LRButtonStyle { LRButtonStyle() }
+    static var lrSecondary: LRButtonStyle { LRButtonStyle(primary: false) }
+}
+
+/// List and Form on the app's own background and surface.
+struct LRListBackground: ViewModifier {
+    // iOS 15 has no modifier for it: its lists are table views.
+    private static let clearTables: Void = { if #unavailable(iOS 16.0) { UITableView.appearance().backgroundColor = .clear } }()
+    init() { Self.clearTables }
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollContentBackground(.hidden).background(LR.background.ignoresSafeArea())
+        } else {
+            content.background(LR.background.ignoresSafeArea())
+        }
+    }
+}
+struct LRList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        List { Group { content() }.listRowBackground(LR.surface) }
+            .listStyle(.insetGrouped).modifier(LRListBackground()).tint(.accentColor)
+    }
+}
+struct LRForm<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        Form { Group { content() }.listRowBackground(LR.surface) }.modifier(LRListBackground()).tint(.accentColor)
+    }
+}
 
 /// Compact desktop status for the Home header. "Ready" is reported only when
 /// the session says the desktop passed its readiness checks and painted a
@@ -15,7 +105,7 @@ struct HomeStatus: View {
     var open: (() -> Void)?
     var stop: (() -> Void)?
     private var color: Color {
-        switch phase { case .ready: return .green; case .degraded: return .yellow; case .starting: return .orange; case .stopped: return .gray; case .off: return .red }
+        switch phase { case .ready: return .lrGood; case .degraded: return .lrWarning; case .starting: return .accentColor; case .stopped, .off: return .secondary }
     }
     private var title: String {
         switch phase { case .ready: return "Ready"; case .degraded: return "Limited"; case .starting: return "Starting"; case .stopped: return "Desktop off"; case .off: return "Linux off" }
@@ -31,11 +121,30 @@ struct HomeStatus: View {
                 Text(title).font(.subheadline.weight(.medium)).foregroundColor(.primary).lineLimit(1).fixedSize()
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+            .background(Capsule().fill(LR.surface))
         }
         .disabled(open == nil && stop == nil)
         .accessibilityLabel("Status: \(title)")
         .animation(.easeInOut(duration: 0.25), value: phase)
+    }
+}
+
+/// The app's name with the cursor of its icon: aqua while Linux runs, blinking
+/// while it starts, grey when it is off.
+struct LRWordmark: View {
+    let running: Bool, starting: Bool
+    @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("LinuxRunner").font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+            Capsule().fill(running || starting ? LR.cursor : Color.secondary.opacity(0.5)).frame(width: 17, height: 5)
+                .opacity(starting && dim ? 0.15 : 1)
+                .animation(starting && !reduceMotion ? .easeInOut(duration: 0.55).repeatForever(autoreverses: true) : .default, value: dim)
+                .onAppear { dim = starting }
+                .onChange(of: starting) { dim = $0 }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("LinuxRunner")
     }
 }
 
@@ -46,13 +155,13 @@ struct HomeTile: View {
     var active = false
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundColor(.accentColor).frame(width: 26)
+            Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundColor(.primary).frame(width: 26)
             Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            if active { Circle().fill(Color.green).frame(width: 8, height: 8).accessibilityLabel("Active") }
+            if active { Circle().fill(LR.good).frame(width: 8, height: 8).accessibilityLabel("Active") }
         }
         .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 56)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.surface))
         .contentShape(Rectangle())
     }
 }
@@ -100,10 +209,10 @@ struct HomeTasks: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.surface))
     }
     private func color(_ e: LongTaskCenter.Entry) -> Color {
-        switch e.state { case .completed: return .green; case .failed: return .red; case .pausedByIOS: return .orange; case .backgroundGranted, .running: return .accentColor }
+        switch e.state { case .completed: return .lrGood; case .failed: return .lrBad; case .pausedByIOS: return .lrWarning; case .backgroundGranted, .running: return .accentColor }
     }
     private func symbol(_ e: LongTaskCenter.Entry) -> String {
         switch e.state { case .completed: return "checkmark"; case .failed: return "xmark"; case .pausedByIOS: return "pause.fill"; default: return "hourglass" }
@@ -299,7 +408,7 @@ struct DesktopChoiceCard: View {
                     if !option.badges(distro).isEmpty {
                         HStack(spacing: 6) {
                             ForEach(option.badges(distro), id: \.self) { badge in
-                                StatusChip(text: badge, color: badge == "Recommended" ? .accentColor : badge == "Experimental" ? .orange : .secondary)
+                                StatusChip(text: badge, color: badge == "Recommended" ? .accentColor : badge == "Experimental" ? .lrWarning : .secondary)
                                     .fixedSize()
                             }
                         }
@@ -316,9 +425,9 @@ struct DesktopChoiceCard: View {
                     .font(.title2).foregroundColor(selected ? .accentColor : Color(.tertiaryLabel))
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -347,7 +456,7 @@ struct InstalledDistributionCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(name).font(.headline).foregroundColor(.primary).lineLimit(1)
-                    if active { StatusChip(text: "Active", color: .green) }
+                    if active { StatusChip(text: "Active", color: .lrGood) }
                     else if nextLaunch { StatusChip(text: "Next launch", color: .accentColor) }
                 }
                 Text([version, size].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundColor(.secondary).lineLimit(1)
@@ -357,8 +466,8 @@ struct InstalledDistributionCard: View {
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundColor(.secondary.opacity(0.6))
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(active ? Color.green.opacity(0.55) : Color.clear, lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(active ? LR.good.opacity(0.55) : Color.clear, lineWidth: 1.5))
         .accessibilityElement(children: .combine)
     }
 }
@@ -380,7 +489,7 @@ struct CatalogDistributionRow: View {
             Spacer(minLength: 8)
             Text(installed ? "Add Another" : "Install").font(.footnote.weight(.semibold)).foregroundColor(.accentColor).lineLimit(1).fixedSize()
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .background(Capsule().fill(LR.raised))
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
         .contentShape(Rectangle())
@@ -388,17 +497,17 @@ struct CatalogDistributionRow: View {
     }
 }
 
-/// Settings row label: an iOS-style coloured icon tile and a title.
+/// Settings row label: an icon tile and a title, in the same colours on every row.
 struct SettingsLabel: View {
-    let title: String, symbol: String, color: Color
-    init(_ title: String, _ symbol: String, _ color: Color) { self.title = title; self.symbol = symbol; self.color = color }
+    let title: String, symbol: String
+    init(_ title: String, _ symbol: String) { self.title = title; self.symbol = symbol }
     var body: some View {
         Label {
             Text(title)
         } icon: {
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color)
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LR.raised)
                 .frame(width: 29, height: 29)
-                .overlay(Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundColor(.white))
+                .overlay(Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundColor(.accentColor))
         }
     }
 }
@@ -502,16 +611,16 @@ struct SystemResourcesView: View {
                 entitlementCard
                 if pendingRestart {
                     Label("Applies the next time LinuxRunner starts. Close it from the app switcher and open it again.", systemImage: "arrow.clockwise.circle.fill")
-                        .font(.footnote.weight(.medium)).foregroundStyle(.blue)
+                        .font(.footnote.weight(.medium)).foregroundStyle(.accentColor)
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.blue.opacity(0.12)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor.opacity(0.12)))
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
             .animation(.easeOut(duration: 0.2), value: pendingRestart)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("CPU & Memory")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { sliderMB = Double(memoryMB == 0 ? recommendedMB : clamp(memoryMB)) }
@@ -534,7 +643,7 @@ struct SystemResourcesView: View {
             Spacer(minLength: 0)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private var coreSummary: String {
         performanceCores > 0 && efficiencyCores > 0
@@ -558,7 +667,6 @@ struct SystemResourcesView: View {
                     Text("Half of what iOS allows, at most 4 GB").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .tint(.teal)
             if !automatic {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline) {
@@ -587,10 +695,10 @@ struct SystemResourcesView: View {
                         HStack(spacing: 10) {
                             TextField("MB", text: $manualText).keyboardType(.numberPad).focused($manualFocused)
                                 .font(.body.monospacedDigit()).padding(.horizontal, 12).frame(height: 38)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LR.raised))
                                 .onSubmit(commitManual)
                             Text("MB").foregroundStyle(.secondary)
-                            Button("Set", action: commitManual).buttonStyle(.borderedProminent).tint(.teal)
+                            Button("Set", action: commitManual).buttonStyle(.lrPrimary)
                         }
                         .transition(.opacity)
                     } else {
@@ -616,7 +724,7 @@ struct SystemResourcesView: View {
         memoryMB = chosen; sliderMB = Double(chosen); manualText = "\(chosen)"
         withAnimation { showManual = false }
     }
-    private func color(for risk: Risk) -> Color { risk == .safe ? .teal : risk == .tight ? .orange : .red }
+    private func color(for risk: Risk) -> Color { risk == .safe ? .accentColor : risk == .tight ? .lrWarning : .lrBad }
     private func riskBadge(_ risk: Risk) -> some View {
         let text = risk == .safe ? "Safe" : risk == .tight ? "Tight" : "Over limit"
         return Text(text).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 4)
@@ -627,10 +735,10 @@ struct SystemResourcesView: View {
         case .safe: EmptyView()
         case .tight:
             Label("Above the recommended amount. Large programs may be closed by iOS when the desktop and GPU also need memory.", systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                .font(.footnote).foregroundStyle(.lrWarning).fixedSize(horizontal: false, vertical: true)
         case .over:
             Label("More than iOS currently allows LinuxRunner (\(allowanceMB.map(Self.format) ?? "")). Programs that use it can make iOS close LinuxRunner.", systemImage: "xmark.octagon.fill")
-                .font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                .font(.footnote).foregroundStyle(.lrBad).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -642,7 +750,7 @@ struct SystemResourcesView: View {
                     value: automatic ? "Automatic · \(min(4, hostCores))" : "\(cores) of \(hostCores)") {
             HStack(spacing: 8) {
                 preset("Efficient", symbol: "leaf.fill", value: min(2, hostCores))
-                preset("Balanced", symbol: "dial.medium.fill", value: 0)
+                preset("Balanced", symbol: "dial.min.fill", value: 0)
                 preset("Performance", symbol: "bolt.fill", value: performanceCores > 0 ? performanceCores : hostCores)
             }
             Stepper(value: Binding(get: { automatic ? min(4, hostCores) : cores }, set: { cores = min(hostCores, max(1, $0)) }), in: 1...hostCores) {
@@ -661,9 +769,9 @@ struct SystemResourcesView: View {
                 Text(value == 0 ? "\(min(4, hostCores)) cores" : "\(value) cores").font(.caption2.monospacedDigit()).opacity(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
-            .foregroundColor(selected ? .white : .primary)
+            .foregroundColor(selected ? LR.onAccent : .primary)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(.tertiarySystemGroupedBackground))))
+                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(LR.raised)))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -672,12 +780,12 @@ struct SystemResourcesView: View {
     // MARK: Entitlements
 
     private var entitlementCard: some View {
-        card(title: "Memory Entitlements", symbol: "checkmark.shield.fill", value: "") {
-            entitlementRow("Increased Memory Limit", granted: entitlements.increased)
-            entitlementRow("Extended Virtual Addressing", granted: entitlements.extended)
+        card(title: "Memory Permissions", symbol: "checkmark.shield.fill", value: "") {
+            entitlementRow("More memory", granted: entitlements.increased)
+            entitlementRow("Larger address space", granted: entitlements.extended)
             Text(entitlements.increased || entitlements.extended
-                 ? "Read from this installation's signature. The limit above is what iOS actually allows with them."
-                 : "Not in this installation's signature. They come from the signing method: a paid developer account or a signer that keeps them (TrollStore and some sideloading tools). Adding them to the IPA alone does not grant them.")
+                 ? "Granted by the way this app was signed. The limit above already includes them."
+                 : "These come from how the app was signed: a paid developer account, or a signing tool that keeps them. LinuxRunner works without them, with less memory.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -686,7 +794,7 @@ struct SystemResourcesView: View {
             Text(title).font(.subheadline)
             Spacer()
             Label(granted ? "Granted" : "Not granted", systemImage: granted ? "checkmark.circle.fill" : "minus.circle")
-                .font(.subheadline.weight(.medium)).foregroundStyle(granted ? .green : .secondary)
+                .font(.subheadline.weight(.medium)).foregroundStyle(granted ? .lrGood : .secondary)
         }
     }
 
@@ -703,7 +811,7 @@ struct SystemResourcesView: View {
             content()
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     static func format(_ mb: Int) -> String {
         mb % 1024 == 0 ? "\(mb / 1024) GB" : String(format: "%.2f GB", Double(mb) / 1024).replacingOccurrences(of: "0 GB", with: " GB")
@@ -736,8 +844,8 @@ private struct MemoryRangeBar: View {
             let w = geo.size.width
             let x = { (v: Double) in CGFloat((min(max(v, minimum), maximum) - minimum) / max(1, maximum - minimum)) * w }
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.red.opacity(0.25))
-                Capsule().fill(Color.orange.opacity(0.35)).frame(width: x(allowance ?? maximum))
+                Capsule().fill(LR.bad.opacity(0.25))
+                Capsule().fill(LR.warning.opacity(0.35)).frame(width: x(allowance ?? maximum))
                 Capsule().fill(Color.accentColor.opacity(0.55)).frame(width: x(recommended))
                 Circle().fill(Color.white).frame(width: 10, height: 10).shadow(radius: 1).offset(x: x(value) - 5)
             }
@@ -755,7 +863,7 @@ struct LRIconTile: View {
     let symbol: String; var tint: Color = .primary; var size: CGFloat = 34
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(Color(.tertiarySystemFill))
+            .fill(LR.raised)
             .frame(width: size, height: size)
             .overlay(Image(systemName: symbol).font(.system(size: size * 0.45, weight: .medium)).foregroundColor(tint))
     }
@@ -775,7 +883,7 @@ struct LRCard<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
 }
 struct LRChoice: Identifiable { let id: String; let title: String; let subtitle: String; let symbol: String }
@@ -788,9 +896,9 @@ struct LRChoiceList: View {
                 Button { withAnimation(.easeOut(duration: 0.2)) { selection = choice.id } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: choice.symbol).font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(selected ? .white : .accentColor)
+                            .foregroundColor(selected ? LR.onAccent : .primary)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.accentColor.opacity(0.14))))
+                            .background(Circle().fill(selected ? Color.accentColor : LR.raised))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(choice.title).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
                             Text(choice.subtitle).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -800,7 +908,7 @@ struct LRChoiceList: View {
                             .foregroundColor(selected ? .accentColor : Color(.tertiaryLabel))
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(selected ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5))
                 }
                 .buttonStyle(.plain)
@@ -1013,7 +1121,7 @@ struct UpdatesView: View {
             .padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
             .animation(.easeOut(duration: 0.2), value: updates.state)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Updates").navigationBarTitleDisplayMode(.inline)
         .task { if updates.release == nil { await updates.check() } }
         .refreshable { await updates.check() }
@@ -1036,13 +1144,13 @@ struct UpdatesView: View {
                     Text(updates.state == .checking ? "Checking…" : "Check for Updates").font(.body.weight(.semibold))
                 }.frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.borderedProminent).disabled(updates.state == .checking)
+            .buttonStyle(.lrPrimary).disabled(updates.state == .checking)
             if let checked = updates.lastChecked {
                 Text("Last checked \(checked.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(20).frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private func versionColumn(_ label: String, _ value: String) -> some View {
         VStack(spacing: 2) {
@@ -1061,8 +1169,8 @@ struct UpdatesView: View {
     private var statusColor: Color {
         switch updates.state {
         case .available: return .accentColor
-        case .upToDate: return .green
-        case .failed: return .orange
+        case .upToDate: return .lrGood
+        case .failed: return .lrWarning
         default: return .secondary
         }
     }
@@ -1097,7 +1205,7 @@ struct UpdatesView: View {
                 ForEach(installers) { installer in
                     Button { UIApplication.shared.open(installer.url) } label: {
                         Label("Install with \(installer.name)", systemImage: installer.symbol).frame(maxWidth: .infinity, minHeight: 40)
-                    }.buttonStyle(.bordered)
+                    }.buttonStyle(.lrSecondary)
                 }
             }
             if let progress = updates.progress {
@@ -1108,20 +1216,20 @@ struct UpdatesView: View {
             } else if let file = updates.downloaded {
                 Button { shareURL = file } label: {
                     Label("Open IPA in…", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 40)
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.lrPrimary)
                 Text("Saved in Files › On My iPhone › LinuxRunner › Downloads. Choose your signing app in the share sheet, or open it from Files.")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if release.ipaURL != nil {
                 Button { updates.download() } label: {
                     Label("Download IPA", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, minHeight: 40)
-                }.buttonStyle(installers.isEmpty ? AnyPrimitiveButtonStyle(BorderedProminentButtonStyle()) : AnyPrimitiveButtonStyle(BorderedButtonStyle()))
+                }.buttonStyle(LRButtonStyle(primary: installers.isEmpty))
             }
-            if let error = updates.downloadError { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) }
+            if let error = updates.downloadError { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.lrWarning) }
             Text("iOS does not let an app replace itself. The installer you choose signs and installs the update; LinuxRunner never asks for your Apple ID. Keep the same bundle identifier so your data stays.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private func notesCard(_ release: UpdateChecker.Release) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1140,7 +1248,7 @@ struct UpdatesView: View {
             Link(destination: release.page) { Label("View on GitHub", systemImage: "safari").font(.footnote) }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private var settingsCard: some View {
         Toggle(isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 })) {
@@ -1150,7 +1258,7 @@ struct UpdatesView: View {
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
 }
 
@@ -1180,12 +1288,6 @@ private struct UpdateShareSheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
-private struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
 // MARK: - Built-in JIT (LinuxRunnerJITHelper.appex + StikJIT)

@@ -21,6 +21,10 @@
 #include <sys/resource.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+// The app's accent (Assets) and the text colour on it (LR.onAccent in Swift).
+static UIColor *LRAccentColor(void){return [UIColor colorNamed:@"AccentColor"]?:UIColor.systemBlueColor;}
+static UIColor *LROnAccentColor(void){return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t){
+    return t.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:8/255. green:25/255. blue:43/255. alpha:1]:UIColor.whiteColor;}];}
 static double LRGUIClock(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 
 @interface TerminalViewController (LRGUIProcessStatus)
@@ -1126,7 +1130,7 @@ static id<LRCursorDisplay> LRExternalCursorDisplay(void){return LRCurrentExterna
 }
 - (void)showPlaceholder{
     _frameGeneration++;_frameScheduled=NO;_pendingPixels=nil;_pendingDamage=(LRFrameDamage){0};_lastPresentationTime=0;
-    _placeholder.text=LRExternalOutputEnabled()?@"LinuxRunner\n\nOpen a Linux desktop to show it on this display.":@"LinuxRunner\n\nExternal Desktop Output is off. Enable it in Settings › Devices.";
+    _placeholder.text=LRExternalOutputEnabled()?@"LinuxRunner\n\nOpen a Linux desktop to show it on this display.":@"LinuxRunner\n\nThe desktop is not shown here. Turn on Use a Connected Display in LinuxRunner, Settings › Devices.";
     _placeholder.hidden=NO;_image.hidden=YES;_image.image=nil;_pixelWidth=_pixelHeight=0;[_metal clearFrame];_cursor.layer.hidden=YES;
 }
 @end
@@ -2264,8 +2268,8 @@ static NSString *DesktopDegradedNotice(NSString *state){
 static const NSInteger LRAccessoryKeyTag=7701;
 - (void)resetModifierButtons{for(UIButton *button in _modifierButtons){button.selected=NO;[self styleModifierButton:button];}}
 - (void)styleModifierButton:(UIButton *)button{
-    if(button.tag==LRAccessoryKeyTag){button.backgroundColor=button.selected?UIColor.systemBlueColor:UIColor.tertiarySystemFillColor;[button setTitleColor:button.selected?UIColor.whiteColor:UIColor.labelColor forState:UIControlStateNormal];}
-    else [button setTitleColor:button.selected?UIColor.systemRedColor:UIColor.systemBlueColor forState:UIControlStateNormal];
+    if(button.tag==LRAccessoryKeyTag){button.backgroundColor=button.selected?LRAccentColor():UIColor.tertiarySystemFillColor;[button setTitleColor:button.selected?LROnAccentColor():UIColor.labelColor forState:UIControlStateNormal];}
+    else [button setTitleColor:button.selected?UIColor.systemRedColor:LRAccentColor() forState:UIControlStateNormal];
 }
 static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -2279,7 +2283,7 @@ static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
 // DeX, Settings and Power as icon tiles; everything else under "more".
 - (void)installDesktopToolbar{
     __weak typeof(self) weak=self;
-    _dexButton=LRSquareButton(@"display",@"DeX Mode",UIColor.systemIndigoColor);_dexButton.accessibilityIdentifier=@"Desktop DeX";
+    _dexButton=LRSquareButton(@"display",@"DeX Mode",LRAccentColor());_dexButton.accessibilityIdentifier=@"Desktop DeX";
     [_dexButton addAction:[UIAction actionWithHandler:^(UIAction *a){[weak performDesktopAction:@"touchpad"];[weak refreshDesktopToolbar];}] forControlEvents:UIControlEventTouchUpInside];
     UIButton *settings=LRSquareButton(@"gearshape.fill",@"Desktop Settings",UIColor.systemGrayColor);settings.accessibilityIdentifier=@"Desktop Settings";
     [settings addAction:[UIAction actionWithHandler:^(UIAction *a){typeof(self) self=weak;if(!self)return;[self.view endEditing:YES];[self.surface releaseInput];[self resetModifierButtons];
@@ -2290,7 +2294,7 @@ static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
     power.menu=[UIMenu menuWithTitle:@"Apps keep running when you return to Home." children:@[
         [UIAction actionWithTitle:@"Return to Home" image:[UIImage systemImageNamed:@"house"] identifier:nil handler:^(UIAction *a){[weak done];}],stop]];
     power.showsMenuAsPrimaryAction=YES;
-    _moreButton=LRSquareButton(@"ellipsis",@"More Desktop Actions",UIColor.systemBlueColor);_moreButton.accessibilityIdentifier=@"Desktop More";
+    _moreButton=LRSquareButton(@"ellipsis",@"More Desktop Actions",LRAccentColor());_moreButton.accessibilityIdentifier=@"Desktop More";
     [_moreButton addTarget:self action:@selector(desktopOptions:) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *row=[[UIStackView alloc] initWithArrangedSubviews:@[_moreButton,_dexButton,settings,power]];row.spacing=8;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:row];
@@ -2355,7 +2359,7 @@ static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
         [self.navigationController setNavigationBarHidden:shown||self.immersive animated:YES];self.status.hidden=shown||self.immersive;};
 }- (void)refreshDesktopToolbar{
     BOOL on=_surface.relativeTouchpad||_trackpadRequested;
-    _dexButton.backgroundColor=on?UIColor.systemIndigoColor:[UIColor.systemIndigoColor colorWithAlphaComponent:.16];_dexButton.tintColor=on?UIColor.whiteColor:UIColor.systemIndigoColor;
+    _dexButton.backgroundColor=on?LRAccentColor():[LRAccentColor() colorWithAlphaComponent:.16];_dexButton.tintColor=on?LROnAccentColor():LRAccentColor();
     _dexButton.accessibilityValue=on?@"On":@"Off";
     _dockDexButton.backgroundColor=on?[UIColor colorWithWhite:1 alpha:.22]:UIColor.clearColor;
 }
@@ -2599,8 +2603,8 @@ static UIButton *LRSquareButton(NSString *symbol,NSString *label,UIColor *tint){
     NSString *hint=_trackpadRequested?@"Waiting for external desktop output. You can cancel below.":nil;
     UIAlertController *menu=[UIAlertController alertControllerWithTitle:nil message:hint preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:@"Start / Reconnect Desktop" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){[self performDesktopAction:@"start"];}]];
-    [menu addAction:[UIAlertAction actionWithTitle:_surface.relativeTouchpad?@"Show Desktop on This Device":_trackpadRequested?@"Cancel Trackpad Connection":@"Use iPhone as Trackpad" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){[self performDesktopAction:@"touchpad"];}]];
-    for(NSArray *item in @[@[@"Wireless Display",@"wireless"],@[@"Paste Clipboard Text",@"clipboard"]]){
+    [menu addAction:[UIAlertAction actionWithTitle:_surface.relativeTouchpad?@"Show Desktop on This Device":_trackpadRequested?@"Cancel Trackpad Connection":@"Use This Device as Trackpad" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){[self performDesktopAction:@"touchpad"];}]];
+    for(NSArray *item in @[@[@"Wireless Display",@"wireless"],@[@"Paste Clipboard into Linux",@"clipboard"]]){
         UIAlertAction *action=[UIAlertAction actionWithTitle:item[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){[self performDesktopAction:item[1]];}];
         if([item[1] isEqual:@"clipboard"])action.enabled=_client&&_surface.pixelWidth&&_surface.pixelHeight;
         [menu addAction:action];

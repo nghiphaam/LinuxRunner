@@ -13,19 +13,19 @@ struct BluetoothSerialView: View {
     private let bridge = LRBLESerial.shared()
 
     var body: some View {
-        List {
+        LRList {
             Section {
                 HStack(spacing: 12) {
                     LRIconTile(symbol: "dot.radiowaves.left.and.right", size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Bluetooth Serial").font(.headline)
-                        Text(stateText).font(.caption).foregroundColor(state == "poweredOn" ? .secondary : .orange)
+                        Text(stateText).font(.caption).foregroundColor(state == "poweredOn" ? .secondary : .lrWarning)
                     }
                     Spacer()
-                    Button(scanning ? "Stop" : "Scan") { scanning ? bridge.stopScan() : bridge.startScan() }.buttonStyle(.bordered)
+                    Button(scanning ? "Stop" : "Scan") { scanning ? bridge.stopScan() : bridge.startScan() }.buttonStyle(.lrSecondary)
                 }
             } footer: {
-                Text("Each board becomes a Linux serial port (/dev/ttyBLE0-3). Works with ESP32 Nordic UART, HM-10/CC254x, Microchip RN4870/BM70, u-blox, Ezurio (Laird), DFRobot Bluno and Telit modules, and with custom firmware that has one writable and one notifying characteristic. Dropped links reconnect by themselves on the same port.")
+                Text("Each board becomes a Linux serial port (/dev/ttyBLE0 to 3) and reconnects by itself. Works with ESP32 (Nordic UART), HM-10, RN4870, u-blox, Bluno, Telit and most custom firmware.")
             }
             if !links.isEmpty {
                 Section("Linux Serial Ports") {
@@ -40,7 +40,7 @@ struct BluetoothSerialView: View {
                             }
                             Text("\(link["name"] as? String ?? "") · \(link["profile"] as? String ?? "")").font(.caption)
                             Text("Received \(bytes(link["rx"])) · Sent \(bytes(link["tx"]))").font(.caption2).foregroundColor(.secondary)
-                            if let error = link["error"] as? String, !error.isEmpty { Text(error).font(.caption2).foregroundColor(.orange) }
+                            if let error = link["error"] as? String, !error.isEmpty { Text(error).font(.caption2).foregroundColor(.lrWarning) }
                         }
                         .swipeActions { Button("Disconnect", role: .destructive) { bridge.disconnectSlot(link["slot"] as? Int ?? -1) } }
                         .contextMenu {
@@ -109,7 +109,7 @@ struct BluetoothSerialView: View {
         }
     }
     private func refresh() { state = bridge.bluetoothState; scanning = bridge.scanning; discovered = bridge.discovered; links = bridge.links; saved = bridge.saved }
-    private func color(_ s: String?) -> Color { s == "connected" ? .green : (s == "connecting" || s == "discovering") ? .orange : .red }
+    private func color(_ s: String?) -> Color { s == "connected" ? .lrGood : (s == "connecting" || s == "discovering") ? .lrWarning : .lrBad }
     private func bytes(_ v: Any?) -> String { ByteCountFormatter.string(fromByteCount: (v as? NSNumber)?.int64Value ?? 0, countStyle: .binary) }
 }
 
@@ -127,12 +127,12 @@ struct EmbeddedCompatibilityView: View {
         Entry(name: "MFi accessories (External Accessory)", status: "Not available", detail: "Requires accessories certified for a protocol named by the app; development boards are not.", level: 0),
     ]
     var body: some View {
-        List {
+        LRList {
             ForEach(entries) { e in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .top) {
                         Image(systemName: e.level == 2 ? "checkmark.circle.fill" : e.level == 1 ? "circle.lefthalf.filled" : "xmark.circle.fill")
-                            .foregroundColor(e.level == 2 ? .green : e.level == 1 ? .orange : .red)
+                            .foregroundColor(e.level == 2 ? .lrGood : e.level == 1 ? .lrWarning : .lrBad)
                         Text(e.name).font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(e.status).font(.caption).foregroundColor(.secondary)
@@ -151,7 +151,7 @@ struct USBSerialView: View {
     @State private var devices: [[String: Any]] = []
     private let bridge = LRMIDISerial.shared()
     var body: some View {
-        List {
+        LRList {
             Section {
                 HStack(spacing: 12) {
                     LRIconTile(symbol: "cable.connector", size: 40)
@@ -160,17 +160,17 @@ struct USBSerialView: View {
                         Text(links.isEmpty ? "No adapter connected" : "\(links.count) connected").font(.caption).foregroundColor(.secondary)
                     }
                     Spacer()
-                    Button("Rescan") { bridge.rescan() }.buttonStyle(.bordered)
+                    Button("Rescan") { bridge.rescan() }.buttonStyle(.lrSecondary)
                 }
             } footer: {
-                Text("iPhone and iPad cannot open the USB serial chips on Arduino or ESP32 boards. A board with native USB (Raspberry Pi Pico, ESP32-S2/S3, Arduino Leonardo/Micro, Teensy) running LinuxRunner's serial-over-MIDI firmware connects through iOS's built-in USB MIDI support instead, as its own serial port or as an adapter for another board, including its reset lines for flashing.")
+                Text("iOS cannot open the USB serial chips on most Arduino and ESP32 boards. A board with its own USB (Raspberry Pi Pico, ESP32-S2/S3, Arduino Leonardo or Micro, Teensy) works after LinuxRunner's firmware is put on it once, by itself or as an adapter for another board.")
             }
             Section("Linux Serial Ports") {
                 if links.isEmpty { Text("Connect an adapter with the USB cable (USB-C, or Lightning with Apple's camera adapter).").foregroundColor(.secondary) }
                 ForEach(links.indices, id: \.self) { i in
                     let link = links[i]
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack { Circle().fill(Color.green).frame(width: 8, height: 8)
+                        HStack { Circle().fill(LR.good).frame(width: 8, height: 8)
                             Text(link["path"] as? String ?? "").font(.system(.body, design: .monospaced).weight(.semibold)); Spacer()
                             Text("\((link["baud"] as? NSNumber)?.intValue ?? 0) baud").font(.caption).foregroundColor(.secondary) }
                         Text("\(link["name"] as? String ?? "") · firmware v\((link["version"] as? NSNumber)?.intValue ?? 0)").font(.caption)

@@ -148,14 +148,15 @@ import Darwin
         for index in environments.indices {
             environments[index].storageBytes = measured[environments[index].id]
             if active(environments[index]) {
-                environments[index].lastBootResult = "Runtime running; application acceptance recorded separately"
+                environments[index].lastBootResult = "Started normally"
+                if environments[index].installationState?.hasPrefix("Imported") == true { environments[index].installationState = "Set up" }
                 if ["debian", "ubuntu", "arch", "fedora", "kali", "steamos"].contains(environments[index].distributionID ?? "") {
-                    environments[index].installationState = FileManager.default.fileExists(atPath: LRRuntimeBridge.rootURL(environments[index].rootfsName).appendingPathComponent("data/var/lib/linuxrunner/initialized").path) ? "Base packages configured" : "First-start configuration pending; setup may require repair"
+                    environments[index].installationState = FileManager.default.fileExists(atPath: LRRuntimeBridge.rootURL(environments[index].rootfsName).appendingPathComponent("data/var/lib/linuxrunner/initialized").path) ? "Set up" : "First start not finished"
                     let support = LRRuntimeBridge.exchangeURL(environments[index].rootfsName).appendingPathComponent(".linuxrunner/gui")
                     if let profile = try? String(contentsOf: support.appendingPathComponent("profile-check.result"), encoding: .utf8) {
                         let first = profile.components(separatedBy: .newlines).first ?? ""
-                        environments[index].desktopAvailability = first == "ready" ? "Components verified; session startup checked separately" : first
-                        environments[index].guiAvailability = first == "ready" ? "X11 components verified" : "Desktop profile requires repair"
+                        environments[index].desktopAvailability = first == "ready" ? "Installed" : first
+                        environments[index].guiAvailability = first == "ready" ? "Installed" : "Needs repair"
                     }
                 }
             }
@@ -258,12 +259,12 @@ private struct SetPasswordSheet: View {
     @State private var problem: String?
     var body: some View {
         NavigationView {
-            Form {
+            LRForm {
                 SecureField("New password", text: $password).textContentType(.newPassword)
                 SecureField("Confirm password", text: $confirmation).textContentType(.newPassword)
-                if !confirmation.isEmpty && password != confirmation { Text("The passwords do not match.").foregroundStyle(.orange) }
+                if !confirmation.isEmpty && password != confirmation { Text("The passwords do not match.").foregroundStyle(.lrWarning) }
                 if let working { HStack(spacing: 10) { ProgressView(); Text(working) } }
-                if let problem { Text(problem).foregroundStyle(.red) }
+                if let problem { Text(problem).foregroundStyle(.lrBad) }
             }
             .navigationTitle("Password for \(name)")
             .toolbar {
@@ -340,7 +341,7 @@ private struct UbuntuUpgradeSection: View {
                     }
                     if let result {
                         Label(result, systemImage: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                            .font(.footnote).foregroundColor(failed ? .orange : .green)
+                            .font(.footnote).foregroundColor(failed ? .lrWarning : .lrGood)
                     }
                 } footer: {
                     if !running { Text(footer) }
@@ -414,7 +415,6 @@ private struct LinuxUsersView: View {
     @State private var username = ""
     @State private var session: TerminalPresentation?
     @State private var error: String?
-    @State private var confirmCreate = false
     @State private var confirmRemove = false
     @State private var removeName = ""
     @State private var newPassword = ""
@@ -433,79 +433,91 @@ private struct LinuxUsersView: View {
     }
 
     var body: some View {
-        List {
-            Section("Active Linux Environment") {
-                Text(LRRuntimeBridge.activeRootName()).font(.caption).foregroundColor(.secondary)
-                Text("New ordinary terminals log in as the selected user using the distribution's su. Existing terminals, managed desktops and administrative/package launches retain their identity.").font(.footnote)
-                Text("Linux UID permissions apply inside LinuxRunner. Accounts do not create separate iOS security identities.").font(.footnote).foregroundColor(.secondary)
+        LRList {
+            if !running {
+                Section { Label("Start Linux to manage its users.", systemImage: "power").foregroundColor(.secondary) }
             }
-            Section("Default Linux Session User") {
-                Picker("Login account", selection: $selected) {
-                    ForEach(accounts, id: \.self) { account in
-                        Text("\(account["name"] ?? "") · UID \(account["uid"] ?? "")").tag(account["name"] ?? "")
-                    }
-                    if !accounts.contains(where: { $0["name"] == selected }) {
-                        Text(selected + " (not available)").tag(selected)
-                    }
+            Section {
+                ForEach(accounts, id: \.self) { account in accountRow(account) }
+                if !accounts.isEmpty && !accounts.contains(where: { $0["name"] == selected }) {
+                    Label("“\(selected)” no longer exists here. Choose another account.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundColor(.lrWarning)
                 }
-                Button("Use for New Sessions") {
-                    do { _ = try LRRuntimeBridge.setDefaultLinuxUser(selected) }
-                    catch { self.error = error.localizedDescription }
-                }.disabled(!running || !accounts.contains(where: { $0["name"] == selected }))
-                Button("Open Login Terminal") {
-                    do { session = TerminalPresentation(controller: try LRRuntimeBridge.terminal(forLinuxUser: selected)) }
-                    catch { self.error = error.localizedDescription }
-                }.disabled(!running || !accounts.contains(where: { $0["name"] == selected }))
+            } header: { Text("Accounts") } footer: {
+                Text("New terminals and desktops open as the checked account. Ones that are already open keep their user.")
             }
-            Section("Create Linux User") {
+            Section {
                 TextField("Username", text: $username).autocorrectionDisabled().textInputAutocapitalization(.never).textContentType(.username)
                 SecureField("Password", text: $newPassword).textContentType(.newPassword)
                 SecureField("Confirm password", text: $newConfirmation).textContentType(.newPassword)
                 Toggle("Administrator (can use sudo)", isOn: $newAdministrator)
-                Button("Create Account") { createNative() }
-                    .disabled(!running || creating != nil || username.isEmpty || newPassword.isEmpty || newPassword != newConfirmation)
-                if let creating { HStack(spacing: 10) { ProgressView(); Text(creating) } }
-                Text("Account tools (and sudo for administrators) are installed automatically if this environment lacks them. LinuxRunner sends only Linux's own password hash and stores no password.").font(.caption).foregroundColor(.secondary)
-            }
-            Section("Manage Accounts") {
-                ForEach(accounts, id: \.self) { account in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(account["name"] ?? "").font(.headline)
-                        Text("UID \(account["uid"] ?? "") · GID \(account["gid"] ?? "") · \(account["home"] ?? "")").font(.caption)
-                        Button("Set Password…") { passwordFor = PasswordTarget(name: account["name"] ?? "") }.disabled(!running)
-                        if (Int(account["uid"] ?? "") ?? 0) >= 1000 {
-                            Button("Remove Account — Keep Home…", role: .destructive) {
-                                removeName = account["name"] ?? ""
-                                confirmRemove = true
-                            }.disabled(!running || account["name"] == LRRuntimeBridge.defaultLinuxUser())
-                        }
-                    }
+                if !newConfirmation.isEmpty && newPassword != newConfirmation {
+                    Text("The passwords do not match.").font(.footnote).foregroundColor(.lrWarning)
                 }
-                Button("Refresh Accounts", action: refresh).disabled(!running)
-                Text("System users without a login shell are omitted. Removing an account preserves its home and files; their numeric ownership remains. System accounts and the default login are protected.").font(.caption).foregroundColor(.secondary)
+                if let creating { HStack(spacing: 10) { ProgressView(); Text(creating).foregroundColor(.secondary) } }
+                else {
+                    Button("Create Account") { createNative() }
+                        .disabled(!running || username.isEmpty || newPassword.isEmpty || newPassword != newConfirmation)
+                }
+            } header: { Text("New Account") } footer: {
+                Text("Linux stores only a hash of the password. Missing account tools are installed automatically.")
             }
-            if let error { Section("Account Operation") { Text(error).foregroundColor(.red) } }
+            if let error { Section { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) } }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle("Linux Users")
+        .refreshable { await MainActor.run { refresh() } }
         .onAppear(perform: refresh)
         .sheet(item: $passwordFor) { target in SetPasswordSheet(name: target.name) }
-        .confirmationDialog("Create \(username) in the active Linux environment?", isPresented: $confirmCreate, titleVisibility: .visible) {
-            Button("Create User") {
-                do { session = TerminalPresentation(controller: try LRRuntimeBridge.createLinuxUser(username)) }
-                catch { self.error = error.localizedDescription }
-            }
-        }
-        .confirmationDialog("Remove \(removeName) and keep its home?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove Account — Keep Home", role: .destructive) {
+        .confirmationDialog("Remove \(removeName)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove Account, Keep Home", role: .destructive) {
                 do { session = TerminalPresentation(controller: try LRRuntimeBridge.removeLinuxUserKeepingHome(removeName)) }
                 catch { self.error = error.localizedDescription }
             }
         } message: {
-            Text("The distribution updates its account databases. Home directories and files remain, with their existing numeric ownership. Close this user's sessions first. No forced deletion is used.")
+            Text("Close this user's terminals and desktop first. The home folder and its files stay in Linux.")
         }
         .sheet(item: $session, onDismiss: refresh) { item in
             TerminalScreen(controller: item.controller)
         }
+    }
+    private func accountRow(_ account: [String: String]) -> some View {
+        let name = account["name"] ?? "", isDefault = name == selected
+        let ordinary = (Int(account["uid"] ?? "") ?? 0) >= 1000
+        return HStack(spacing: 12) {
+            Button { choose(name) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: name == "root" ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle.fill")
+                        .font(.title2).foregroundColor(isDefault ? .accentColor : .secondary).frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(.body.weight(.medium)).foregroundColor(.primary)
+                        Text(name == "root" ? "Full access; some apps refuse to run as root" : account["home"] ?? "").font(.caption).foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if isDefault { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundColor(.accentColor) }
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(!running)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(isDefault ? .isSelected : [])
+            .accessibilityHint("New terminals open as this account")
+            Menu {
+                Button { login(name) } label: { Label("Open Terminal", systemImage: "terminal") }
+                Button { passwordFor = PasswordTarget(name: name) } label: { Label("Set Password…", systemImage: "key") }
+                if ordinary {
+                    Button(role: .destructive) { removeName = name; confirmRemove = true } label: { Label("Remove Account…", systemImage: "trash") }
+                        .disabled(name == LRRuntimeBridge.defaultLinuxUser())
+                }
+            } label: { Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 36) }
+            .disabled(!running).accessibilityLabel("Actions for \(name)")
+        }
+    }
+    private func choose(_ name: String) {
+        do { _ = try LRRuntimeBridge.setDefaultLinuxUser(name); error = nil; selected = name }
+        catch { self.error = error.localizedDescription }
+    }
+    private func login(_ name: String) {
+        do { session = TerminalPresentation(controller: try LRRuntimeBridge.terminal(forLinuxUser: name)) }
+        catch { self.error = error.localizedDescription }
     }
     private func refresh() {
         accounts = LRRuntimeBridge.linuxAccounts()
@@ -571,7 +583,7 @@ struct ManagerView: View {
                 .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }.tag(3)
         }
         .overlay(alignment: .bottom) { InstallProgressCard() }
-        .accentColor(Color(red: 0.36, green: 0.68, blue: 0.98))
+        .accentColor(Color("AccentColor")).tint(Color("AccentColor"))
         .preferredColorScheme(appearance == "system" ? nil : appearance == "light" ? .light : .dark)
         .onAppear {
             LongTaskCenter.shared.start()
@@ -653,18 +665,6 @@ struct ManagerView: View {
     }
     private var activeEnvironment: LinuxEnvironment? { manager.environments.first(where: manager.active) }
     @AppStorage("LinuxRunnerGraphics.mode") private var graphicsMode = "mesa-metal-resident"
-    /// Requested renderer, refined by what the latest session actually reported.
-    private var graphicsStatus: String {
-        // The Linux GPU device (Metal, virgl) when this run actually has it.
-        if LRRuntimeBridge.virglActive() { return "Metal GPU · Experimental" }
-        let requested = graphicsMode == "mesa-metal-resident" ? "GPU-Resident Metal" : graphicsMode == "mesa-metal-verify" ? "Metal Verification" : "Software"
-        guard let routing = LRRuntimeBridge.graphicsSummary()["routing"] as? String else { return requested }
-        if routing.contains("reason=") { return requested + " · fell back to software" }
-        return routing.contains("active=mesa ") || routing.hasSuffix("active=mesa") ? "Software" : requested + " · active"
-    }
-    private func statusRow(_ title: String, systemImage: String, value: String, color: Color) -> some View {
-        HStack { Label(title, systemImage: systemImage); Spacer(); Text(value).font(.callout).foregroundColor(color).lineLimit(1) }
-    }
     private var desktopAlive: Bool { desktopSummary["alive"] as? Bool == true }
     private var recentApplications: [LinuxApplication] {
         let keys = UserDefaults.standard.stringArray(forKey: "LinuxRunner.launcher." + LRRuntimeBridge.activeRootName() + ".recent") ?? []
@@ -695,7 +695,7 @@ struct ManagerView: View {
                     terminal.startNewSession()
                 }
             } else {
-                manager.error = "Runtime initialization failed (\(result)). " + LRRuntimeBridge.runtimeStatus()
+                manager.error = "Linux could not start (\(result)). " + LRRuntimeBridge.runtimeStatus()
             }
             startingRuntime = false
             desktopSummary = LRRuntimeBridge.desktopSessionSummary()
@@ -715,7 +715,7 @@ struct ManagerView: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("LinuxRunner").font(.title.weight(.bold))
+                        LRWordmark(running: LRRuntimeBridge.isRunning(), starting: startingRuntime)
                         Text(activeEnvironment?.name ?? "No Linux selected").font(.subheadline).foregroundColor(.secondary).lineLimit(1)
                     }
                     Spacer()
@@ -725,8 +725,8 @@ struct ManagerView: View {
                     DesktopPreviewCard(phase: desktopPhase, stateText: desktopSummary["state"] as? String ?? "", open: LRRuntimeBridge.isRunning() ? openDesktop : startRuntime)
                     primaryAction
                 }
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(LR.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 if let reason = recoveryReason {
                     RecoveryCard(reason: reason, halted: LRRuntimeBridge.runtimeHalted(), canStart: LRRuntimeBridge.canStartRuntime(),
                                  environments: manager.environments.map { ($0.name, $0.rootfsName) }, next: LRRuntimeBridge.nextRootName(),
@@ -737,8 +737,8 @@ struct ManagerView: View {
                                  dismiss: { LRRuntimeBridge.clearSafeMode(); recoveryReason = nil })
                 }
                 if let warning = desktopUserWarning {
-                    Label(warning, systemImage: "person.crop.circle.badge.exclamationmark").font(.footnote).foregroundColor(.orange)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(0.12)))
+                    Label(warning, systemImage: "person.crop.circle.badge.exclamationmark").font(.footnote).foregroundColor(.lrWarning)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.warning.opacity(0.12)))
                 }
                 tools
                     .fullScreenCover(isPresented: $showTaskManager) { TaskManagerView() }
@@ -748,7 +748,7 @@ struct ManagerView: View {
                 }
             }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 96)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationBarHidden(true)
         .refreshable { manager.refresh(); desktopSummary = LRRuntimeBridge.desktopSessionSummary() }
     }
@@ -766,12 +766,12 @@ struct ManagerView: View {
                 homeTile("Task Manager", "chart.bar", enabled: LRRuntimeBridge.isRunning()) { showTaskManager = true }
             }
             HStack(spacing: 10) {
-                homeLink("CPU & Memory", "memorychip") { SystemResourcesView() }
-                homeLink("GPU", "cpu", active: gpuInUse) { GraphicsSettingsView() }
+                homeLink("CPU & Memory", "cpu") { SystemResourcesView() }
+                homeLink("GPU", "cube.transparent", active: gpuInUse) { GraphicsSettingsView() }
             }
             HStack(spacing: 10) {
                 homeLink("Devices", "cable.connector") { DevicesView() }
-                homeLink("Diagnostics", "stethoscope") { GuestCrashListView() }
+                homeLink("App Crashes", "exclamationmark.bubble") { GuestCrashListView() }
             }
         }
     }
@@ -786,8 +786,8 @@ struct ManagerView: View {
                 }
                 Spacer(minLength: 8)
                 Group {
-                    if startingRuntime { ProgressView().tint(.white) }
-                    else { Text(running ? (desktopAlive ? "Resume" : "Open") : "Start").font(.subheadline.weight(.semibold)).foregroundColor(.white) }
+                    if startingRuntime { ProgressView().tint(LR.onAccent) }
+                    else { Text(running ? (desktopAlive ? "Resume" : "Open") : "Start").font(.subheadline.weight(.semibold)).foregroundColor(LR.onAccent) }
                 }
                 .frame(minWidth: 76, minHeight: 36)
                 .background(Capsule().fill(Color.accentColor))
@@ -843,7 +843,7 @@ struct ManagerView: View {
                     if item.id != items.last?.id { Divider().padding(.leading, 66) }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
         }
     }
     private var distributions: some View {
@@ -854,7 +854,7 @@ struct ManagerView: View {
                     if manager.environments.isEmpty {
                         Text("No Linux distribution yet. Choose one below.").font(.subheadline).foregroundColor(.secondary)
                             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
                         ForEach(manager.environments) { environment in
@@ -881,7 +881,7 @@ struct ManagerView: View {
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 96)
             .frame(maxWidth: 980).frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Distributions")
         .toolbar { Button { manager.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh Distributions") }
     }
@@ -890,7 +890,7 @@ struct ManagerView: View {
         return "Version \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
     }
     private var preferences: some View {
-        List {
+        LRList {
             Section {
                 HStack(spacing: 14) {
                     DistroBadge(distributionID: activeEnvironment?.flavor ?? activeEnvironment?.distributionID, size: 56)
@@ -904,77 +904,77 @@ struct ManagerView: View {
             Section {
                 NavigationLink(destination: ModesView()) {
                     HStack {
-                        SettingsLabel("LinuxRunner Modes", "sparkles", .purple)
+                        SettingsLabel("LinuxRunner Modes", "sparkles")
                         Spacer()
-                        Text("Agent · RDP · SSH · more").font(.caption).foregroundColor(.secondary)
+                        Text("Agent, RDP, SSH").font(.caption).foregroundColor(.secondary).lineLimit(1)
                     }
                 }
-                Picker(selection: $appearance) { Text("Dark").tag("dark"); Text("Light").tag("light"); Text("System").tag("system") } label: { SettingsLabel("Appearance", "circle.lefthalf.filled", .indigo) }
-                Toggle(isOn: $keepScreenAwake) { SettingsLabel("Keep Screen Awake", "sun.max.fill", .orange) }
-                Toggle(isOn: Binding(get: { LongTaskCenter.notificationsEnabled }, set: { LongTaskCenter.notificationsEnabled = $0 })) { SettingsLabel("Notify When Tasks Finish", "bell.badge.fill", .red) }
-                Toggle(isOn: $keepRunningInBackground) { SettingsLabel("Keep Linux Running in Background", "infinity", .green) }
+                Picker(selection: $appearance) { Text("Dark").tag("dark"); Text("Light").tag("light"); Text("System").tag("system") } label: { SettingsLabel("Appearance", "circle.lefthalf.filled") }
+                Toggle(isOn: $keepScreenAwake) { SettingsLabel("Keep Screen Awake", "sun.max.fill") }
+                Toggle(isOn: Binding(get: { LongTaskCenter.notificationsEnabled }, set: { LongTaskCenter.notificationsEnabled = $0 })) { SettingsLabel("Notify When Tasks Finish", "bell.badge.fill") }
+                Toggle(isOn: $keepRunningInBackground) { SettingsLabel("Keep Linux Running in Background", "infinity") }
                     .onChange(of: keepRunningInBackground) { BackgroundRunner.shared.apply($0) }
                 Picker(selection: Binding(get: { InstallScreensaver.minutes }, set: { InstallScreensaver.minutes = $0 })) {
                     Text("Off").tag(0); Text("3 minutes").tag(3); Text("4 minutes").tag(4); Text("5 minutes").tag(5)
-                } label: { SettingsLabel("Install Screensaver", "moon.zzz.fill", .purple) }
+                } label: { SettingsLabel("Install Screensaver", "moon.zzz.fill") }
             } header: { Text("General") }
             Section("Desktop & Display") {
-                Button { desktopSettings = true } label: { SettingsLabel("Desktop Settings", "display", .blue) }.foregroundColor(.primary)
-                NavigationLink(destination: DesktopEnvironmentView()) { SettingsLabel("Desktop Environment", "macwindow.on.rectangle", .teal) }
-                NavigationLink(destination: DesktopPreferencesView()) { SettingsLabel("Display and Gestures", "hand.tap.fill", .cyan) }
-                NavigationLink(destination: AudioSettingsView()) { SettingsLabel("Audio", "speaker.wave.2.fill", .pink) }
+                Button { desktopSettings = true } label: { SettingsLabel("Desktop Settings", "display") }.foregroundColor(.primary)
+                NavigationLink(destination: DesktopEnvironmentView()) { SettingsLabel("Desktop Environment", "macwindow.on.rectangle") }
+                NavigationLink(destination: DesktopPreferencesView()) { SettingsLabel("Display and Gestures", "hand.tap.fill") }
+                NavigationLink(destination: AudioSettingsView()) { SettingsLabel("Audio", "speaker.wave.2.fill") }
             }
             Section("Graphics & Performance") {
-                NavigationLink(destination: GraphicsSettingsView()) { SettingsLabel("Graphics", "cpu.fill", .green) }
-                NavigationLink(destination: SystemResourcesView()) { SettingsLabel("CPU & Memory", "speedometer", .indigo) }
+                NavigationLink(destination: GraphicsSettingsView()) { SettingsLabel("Graphics", "cube.transparent.fill") }
+                NavigationLink(destination: SystemResourcesView()) { SettingsLabel("CPU & Memory", "cpu.fill") }
                 if LRRuntimeBridge.jitCompiledIn() {
                     NavigationLink(destination: ExecutionEngineView()) {
                         HStack {
-                            SettingsLabel("JIT", "bolt.fill", .yellow)
+                            SettingsLabel("JIT", "bolt.fill")
                             Spacer()
-                            Text(JITPresentation(report: LRRuntimeBridge.jitStatusReport() as? [String: Any] ?? [:]).state.title).font(.caption).foregroundColor(.secondary)
+                            Text(JITPresentation(report: LRRuntimeBridge.jitStatusReport() as? [String: Any] ?? [:]).state.title).font(.caption).foregroundColor(.secondary).lineLimit(1)
                         }
                     }
                 }
             }
             Section("Input & Controls") {
-                NavigationLink(destination: TerminalSettingsView()) { SettingsLabel("Terminal & Keyboard", "keyboard.fill", .gray) }
+                NavigationLink(destination: TerminalSettingsView()) { SettingsLabel("Terminal & Keyboard", "keyboard.fill") }
             }
-            Section("Linux Environment") {
-                NavigationLink(destination: LinuxUsersView()) { SettingsLabel("Linux Users", "person.2.fill", .blue) }
-                NavigationLink(destination: ApplicationGridView(manager: manager, run: run)) { SettingsLabel("Application Launcher", "square.grid.2x2.fill", .indigo) }
-                NavigationLink(destination: FileSharingView(environment: activeEnvironment, manager: manager, share: $share)) { SettingsLabel("File Sharing", "folder.fill", .cyan) }
-                NavigationLink(destination: DevicesView()) { SettingsLabel("Devices", "cable.connector", .orange) }
-                NavigationLink(destination: NetworkDiagnosticsView()) { SettingsLabel("Network", "network", .blue) }
+            Section("Linux") {
+                NavigationLink(destination: LinuxUsersView()) { SettingsLabel("Linux Users", "person.2.fill") }
+                NavigationLink(destination: ApplicationGridView(manager: manager, run: run)) { SettingsLabel("Applications", "square.grid.2x2.fill") }
+                NavigationLink(destination: FileSharingView(environment: activeEnvironment, manager: manager, share: $share)) { SettingsLabel("File Sharing", "folder.fill") }
+                NavigationLink(destination: DevicesView()) { SettingsLabel("Devices", "cable.connector") }
+                NavigationLink(destination: NetworkDiagnosticsView()) { SettingsLabel("Network", "network") }
             }
             Section("Storage & Maintenance") {
-                NavigationLink(destination: StorageManagementView(environments: manager.environments)) { SettingsLabel("Storage", "internaldrive.fill", .gray) }
-                Button { LRRuntimeBridge.exportDesktopReport { url in if let url { share = ExportItem(url: url) } } } label: { SettingsLabel("Export Desktop Report", "doc.text.magnifyingglass", .brown) }.foregroundColor(.primary)
+                NavigationLink(destination: StorageManagementView(environments: manager.environments)) { SettingsLabel("Storage", "internaldrive.fill") }
+                Button { LRRuntimeBridge.exportDesktopReport { url in if let url { share = ExportItem(url: url) } } } label: { SettingsLabel("Export Desktop Report", "doc.text.magnifyingglass") }.foregroundColor(.primary)
             }
             Section {
-                Toggle(isOn: $developerMode) { SettingsLabel("Developer Mode", "hammer.fill", .gray) }
+                Toggle(isOn: $developerMode) { SettingsLabel("Developer Mode", "hammer.fill") }
                 if developerMode {
-                    Toggle(isOn: $autoStartRuntime) { SettingsLabel("Start Runtime on Launch", "power", .green) }.onChange(of: autoStartRuntime) { UserDefaults.standard.set($0, forKey: "LinuxRunnerRuntimeAutoStart") }
-                    NavigationLink(destination: ExecutionEngineView()) { SettingsLabel("Execution Engine (JIT)", "bolt.fill", .yellow) }
-                    Toggle(isOn: $memoryPCFusion) { SettingsLabel("Memory Dispatch Fusion", "memorychip.fill", .teal) }
-                    Button { diagnostics = true } label: { SettingsLabel("Runtime Diagnostics", "stethoscope", .pink) }.foregroundColor(.primary)
-                    Button(action: openGUITest) { SettingsLabel("Standalone GUI Test", "rectangle.dashed", .gray) }.foregroundColor(.primary).disabled(!LRRuntimeBridge.isRunning())
+                    Toggle(isOn: $autoStartRuntime) { SettingsLabel("Start Linux at Launch", "power") }.onChange(of: autoStartRuntime) { UserDefaults.standard.set($0, forKey: "LinuxRunnerRuntimeAutoStart") }
+                    if !LRRuntimeBridge.jitCompiledIn() { NavigationLink(destination: ExecutionEngineView()) { SettingsLabel("JIT", "bolt.fill") } }
+                    Toggle(isOn: $memoryPCFusion) { SettingsLabel("Fast Memory Access", "memorychip.fill") }
+                    Button { diagnostics = true } label: { SettingsLabel("Runtime Diagnostics", "stethoscope") }.foregroundColor(.primary)
+                    Button(action: openGUITest) { SettingsLabel("Display Test", "rectangle.dashed") }.foregroundColor(.primary).disabled(!LRRuntimeBridge.isRunning())
                 }
             } header: { Text("Advanced") } footer: {
-                if developerMode { Text("Memory Dispatch Fusion: on by default from build 884. Applies after fully closing and reopening LinuxRunner. Uses the same Asbestos engine with fewer dispatch steps per memory access (Mac: Python and Node startup 4-5% faster, ABI suites and browser tests pass). Turn off to restore the previous memory dispatch path if an app misbehaves.") }
+                if developerMode { Text("Fast Memory Access makes the interpreter do less work per memory access. Leave it on unless an app misbehaves. Applies after LinuxRunner is closed and opened again.") }
             }
             Section("About") {
                 NavigationLink(destination: UpdatesView()) {
                     HStack {
-                        SettingsLabel("Updates", "arrow.down.circle.fill", .blue)
+                        SettingsLabel("Updates", "arrow.down.circle.fill")
                         Spacer()
                         if updates.updateAvailable {
-                            Text(updates.release?.version ?? "New").font(.caption.weight(.semibold)).foregroundColor(.white)
-                                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Color.red))
+                            Text(updates.release?.version ?? "New").font(.caption.weight(.semibold)).foregroundColor(LR.onAccent)
+                                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Color.accentColor))
                         }
                     }
                 }
-                NavigationLink(destination: LinuxRunnerAboutView()) { SettingsLabel("About LinuxRunner", "info.circle.fill", .blue) }
+                NavigationLink(destination: LinuxRunnerAboutView()) { SettingsLabel("About LinuxRunner", "info.circle.fill") }
             }
         }.listStyle(.insetGrouped).navigationTitle("Settings")
         .onAppear { updates.checkIfDue() }
@@ -1001,7 +1001,7 @@ struct ManagerView: View {
     }
     private func environmentDetail(_ environment: LinuxEnvironment) -> some View {
         let active = manager.active(environment)
-        return List {
+        return LRList {
             Section {
                 HStack(spacing: 14) {
                     DistroBadge(distributionID: environment.flavor ?? environment.distributionID, size: 54)
@@ -1009,7 +1009,7 @@ struct ManagerView: View {
                         Text(environment.name).font(.title3.weight(.semibold))
                         Text("\(environment.distribution) \(environment.rootfsVersion) · ARM64").font(.subheadline).foregroundColor(.secondary)
                         HStack(spacing: 6) {
-                            if active { StatusChip(text: "Active", color: .green) }
+                            if active { StatusChip(text: "Active", color: .lrGood) }
                             else if LRRuntimeBridge.nextRootName() == environment.rootfsName { StatusChip(text: "Next launch", color: .accentColor) }
                             else { StatusChip(text: "Installed", color: .secondary) }
                             Text(manager.size(environment)).font(.caption).foregroundColor(.secondary)
@@ -1030,7 +1030,10 @@ struct ManagerView: View {
                     NavigationLink(destination: DesktopEnvironmentView()) {
                         Label { HStack { Text("Desktop"); Spacer(); Text(desktopName(environment) ?? "LinuxRunner Desktop").foregroundColor(.secondary) } } icon: { Image(systemName: "macwindow") }
                     }
-                    NavigationLink(destination: PackageView(environment: environment, manager: manager, run: run)) { Label("Apps & Packages", systemImage: "shippingbox") }
+                    NavigationLink(destination: AppStoreView(manager: manager, run: run)) { Label("App Store", systemImage: "bag") }
+                    if DesktopCatalog.packages(DesktopCatalog.activeDistribution()).supported || environment.distributionID == "steamos" {
+                        NavigationLink(destination: PackageView(environment: environment, manager: manager, run: run)) { Label("Package Tools", systemImage: "shippingbox") }
+                    }
                     NavigationLink(destination: LinuxUsersView()) { Label("Linux Users", systemImage: "person.2") }
                 }
                 NavigationLink(destination: files(environment)) { Label("Files", systemImage: "folder") }
@@ -1046,16 +1049,16 @@ struct ManagerView: View {
                     setupStep = active ? "account" : "relaunch"
                     setup = true
                 } label: { Label("Continue Setup / Repair", systemImage: "wrench.and.screwdriver") }
-            } footer: { Text("Re-runs account and desktop setup without deleting files. Package checks are in Apps & Packages.") }
+            } footer: { Text("Re-runs account and desktop setup without deleting files. To check or repair packages, use Package Tools.") }
             Section("Advanced") {
                 DisclosureGroup("Installation Details") {
                     detailRow("Home", environment.homePath)
-                    if let state = environment.installationState { detailRow("Installation", state) }
-                    if let result = environment.lastBootResult { detailRow("Last boot result", result) }
-                    if let gui = environment.guiAvailability { detailRow("Graphics", gui) }
-                    if let desktop = environment.desktopAvailability { detailRow("Desktop", desktop) }
+                    if let state = environment.installationState { detailRow("Installation", LinuxEnvironment.plainState(state)) }
+                    if let result = environment.lastBootResult { detailRow("Last start", LinuxEnvironment.plainState(result)) }
+                    if let gui = environment.guiAvailability { detailRow("Desktop support", LinuxEnvironment.plainState(gui)) }
+                    if let desktop = environment.desktopAvailability, desktop != environment.guiAvailability { detailRow("Desktop", LinuxEnvironment.plainState(desktop)) }
                     detailRow("Created", environment.createdAt.formatted(date: .abbreviated, time: .shortened))
-                    if let last = environment.lastBootedAt { detailRow("Last started", last.formatted(date: .abbreviated, time: .shortened)) }
+                    if let last = environment.lastBootedAt { detailRow("Started on", last.formatted(date: .abbreviated, time: .shortened)) }
                 }
                 DisclosureGroup("Launchers") {
                     ForEach(manager.environments.first(where: { $0.id == environment.id })?.applications ?? []) { app in
@@ -1153,14 +1156,18 @@ final class NativeContainer: UIViewController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { child.supportedInterfaceOrientations }
 }
 
+extension EnvironmentCatalog {
+    /// The name the user knows the running distribution by (never its folder's UUID).
+    static func activeName() -> String {
+        let root = LRRuntimeBridge.activeRootName()
+        if let name = (try? read(LRRuntimeBridge.catalogURL()))?.environments.first(where: { $0.rootfsName == root })?.name { return name }
+        return LRRuntimeBridge.isRunning() ? DesktopCatalog.distributionName(DesktopCatalog.activeDistribution()) : "None"
+    }
+}
+
 struct TerminalScreen: View {
     let controller: TerminalViewController
     @Environment(\.dismiss) private var dismiss
-    private var distributionName: String {
-        let root = LRRuntimeBridge.activeRootName()
-        let catalog = try? EnvironmentCatalog.read(LRRuntimeBridge.catalogURL())
-        return catalog?.environments.first(where: { $0.rootfsName == root })?.name ?? "Linux"
-    }
     var body: some View {
         // Minimal chrome: true black and one blue Done (font size is in Settings).
         VStack(spacing: 0) {
@@ -1180,121 +1187,65 @@ struct TerminalScreen: View {
 
 enum SetupAutoPresentation { static var shown = false }
 
-struct CreateEnvironmentView: View {
-    var create: (String) -> Void
-    @State private var name = "Alpine Linux"
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        NavigationView {
-            Form {
-                TextField("Environment name", text: $name)
-                Text("Alpine 3.24.2 ARM64 from the verified bundled image. Debian and Ubuntu support is planned.")
-                Button("Create Environment") { create(name.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
-            }.navigationTitle("New Environment").toolbar { Button("Cancel") { dismiss() } }
-        }.navigationViewStyle(.stack)
-    }
-}
-
 struct LauncherEditor: View {
     var save: (LinuxApplication) -> Void
     @State private var name = ""
-    @State private var command = "/usr/bin/python3"
-    @State private var arguments = "[]"
+    @State private var command = ""
+    @State private var arguments = ""
     @State private var directory = "/root"
     @State private var displayMode = LinuxDisplayMode.terminal
-    @State private var environment = "{}"
+    @State private var environment = ""
     @State private var graphicsMode = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        Form {
-            TextField("Name", text: $name)
-            TextField("Absolute executable", text: $command).autocorrectionDisabled().textInputAutocapitalization(.never)
-            TextField("Arguments as a JSON array", text: $arguments).autocorrectionDisabled().textInputAutocapitalization(.never)
-            Text("Example: [\"--version\"]. Each string is one argument; shell expansion is not applied.").font(.caption)
-            TextField("Working directory", text: $directory).autocorrectionDisabled().textInputAutocapitalization(.never)
-            Picker("Open in", selection: $displayMode) {
-                Text("Native Terminal").tag(LinuxDisplayMode.terminal)
-                Text("Linux GUI viewer").tag(LinuxDisplayMode.application)
+        LRForm {
+            Section {
+                TextField("Name", text: $name)
+                Picker("Opens in", selection: $displayMode) {
+                    Text("Terminal").tag(LinuxDisplayMode.terminal)
+                    Text("Desktop").tag(LinuxDisplayMode.application)
+                }.pickerStyle(.segmented)
             }
+            Section {
+                TextField("Program, for example /usr/bin/htop", text: $command).autocorrectionDisabled().textInputAutocapitalization(.never)
+                TextField("Arguments (optional)", text: $arguments).autocorrectionDisabled().textInputAutocapitalization(.never)
+                TextField("Folder", text: $directory).autocorrectionDisabled().textInputAutocapitalization(.never)
+            } header: { Text("Command") } footer: {
+                Text("Use the program's full path. Put quotes around an argument that contains spaces.")
+            }.font(.callout.monospaced())
             if displayMode == .application {
-                TextField("Environment as JSON object", text: $environment).autocorrectionDisabled().textInputAutocapitalization(.never)
-                Text("DISPLAY and Xauthority are set for each GUI session. Install GUI Support before launching X11 applications.").font(.caption)
-                Picker("Renderer", selection: $graphicsMode) {
-                    Text("Settings Default").tag("")
-                    Text("Software (Mesa)").tag("software")
-                    Text("GPU-Resident Metal · Experimental").tag("mesa-metal-resident")
-                    Text("Metal Verification · Diagnostics").tag("mesa-metal-verify")
-                }
-                Text("Settings Default follows Settings › Graphics. GPU modes are available on Debian, Fedora and Arch Linux ARM; unsupported draws remain software, and a GPU mode that cannot start falls back to software rendering.").font(.caption)
-            }
-            Button("Save Launcher") {
-                do {
-                    let args = try JSONDecoder().decode([String].self, from: Data(arguments.utf8))
-                    var app = LinuxApplication(name: name, command: command, arguments: args, workingDirectory: directory)
-                    app.displayMode = displayMode
-                    if displayMode == .application {
-                        app.environment = try JSONDecoder().decode([String: String].self, from: Data(environment.utf8))
-                        var launchEnvironment = app.environment ?? [:]
-                        // Empty: follow the session default chosen in Settings › Graphics.
-                        launchEnvironment["LR_GUI_GPU_MODE"] = graphicsMode.isEmpty ? nil : graphicsMode
-                        app.environment = launchEnvironment
+                Section {
+                    TextField("Variables, for example LANG=C", text: $environment).font(.callout.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Picker("Graphics", selection: $graphicsMode) {
+                        Text("Same as Settings").tag("")
+                        Text("GPU (Metal)").tag("mesa-metal-resident")
+                        Text("Software").tag("software")
+                        Text("Metal Verification").tag("mesa-metal-verify")
                     }
-                    try app.validate(); save(app); dismiss()
-                } catch { self.error = error.localizedDescription }
+                } header: { Text("Desktop App") } footer: {
+                    Text("If the GPU cannot start for this app, it uses software rendering.")
+                }
             }
-            if let error { Text(error).foregroundColor(.red) }
-        }.navigationTitle("Create Launcher")
+            if let error { Section { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) } }
+        }
+        .navigationTitle("New Launcher").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Save", action: store).disabled(name.isEmpty || command.isEmpty) } }
+    }
+    private func store() {
+        guard let words = CommandWords.split(arguments) else { error = "A quote in the arguments is not closed."; return }
+        var app = LinuxApplication(name: name, command: command.trimmingCharacters(in: .whitespaces), arguments: words, workingDirectory: directory)
+        app.displayMode = displayMode
+        if displayMode == .application {
+            guard var variables = CommandWords.variables(environment) else { error = "Write variables as NAME=value, separated by spaces."; return }
+            // Empty: follow the session default chosen in Settings › Graphics.
+            if !graphicsMode.isEmpty { variables["LR_GUI_GPU_MODE"] = graphicsMode }
+            app.environment = variables
+        }
+        do { try app.validate(); save(app); dismiss() } catch { self.error = error.localizedDescription }
     }
 }
 
-/// Curated applications with their real Debian package names. Status reflects recorded
-/// test evidence only (docs/reports); nothing here is advertised beyond what was tested.
-struct CatalogApplication: Identifiable {
-    enum Evidence: String { case verified = "Verified on Mac", partial = "Partial", experimental = "Experimental", untested = "Untested"
-        var color: Color { switch self { case .verified: return .green; case .partial: return .orange; case .experimental: return .blue; case .untested: return .secondary } } }
-    let package: String, name: String, executable: String, category: String, summary: String, evidence: Evidence, note: String
-    var id: String { package }
-    static let debian: [CatalogApplication] = [
-        .init(package: "blender", name: "Blender", executable: "blender", category: "Graphics", summary: "3D creation suite", evidence: .experimental, note: "Launches on iPhone 15 Pro (first start takes minutes). Try Settings › Graphics › GPU-Resident Metal."),
-        .init(package: "firefox-esr", name: "Firefox ESR", executable: "firefox-esr", category: "Internet", summary: "Web browser", evidence: .experimental, note: "Multi-tab browsing passes on Mac; occasional shutdown abort inside Firefox. Software rendering."),
-        .init(package: "geany", name: "Geany", executable: "geany", category: "Development", summary: "Lightweight IDE", evidence: .verified, note: "Opens, edits and saves in the automated Mac suite."),
-        .init(package: "mousepad", name: "Mousepad", executable: "mousepad", category: "Accessories", summary: "Text editor", evidence: .verified, note: ""),
-        .init(package: "featherpad", name: "FeatherPad", executable: "featherpad", category: "Accessories", summary: "Qt text editor", evidence: .verified, note: ""),
-        .init(package: "xfce4-terminal", name: "Xfce Terminal", executable: "xfce4-terminal", category: "System", summary: "Terminal emulator", evidence: .verified, note: ""),
-        .init(package: "thunar", name: "Thunar", executable: "thunar", category: "System", summary: "File manager", evidence: .verified, note: ""),
-        .init(package: "gnumeric", name: "Gnumeric", executable: "gnumeric", category: "Office", summary: "Spreadsheet", evidence: .verified, note: ""),
-        .init(package: "abiword", name: "AbiWord", executable: "abiword", category: "Office", summary: "Word processor", evidence: .partial, note: "Starts and edits; quitting is not fully verified."),
-        .init(package: "zathura", name: "Zathura", executable: "zathura", category: "Office", summary: "Document viewer", evidence: .verified, note: ""),
-        .init(package: "qpdfview", name: "qpdfview", executable: "qpdfview", category: "Office", summary: "PDF viewer", evidence: .verified, note: ""),
-        .init(package: "qalculate-qt", name: "Qalculate!", executable: "qalculate-qt", category: "Accessories", summary: "Calculator", evidence: .verified, note: ""),
-        .init(package: "galculator", name: "Galculator", executable: "galculator", category: "Accessories", summary: "Calculator", evidence: .partial, note: "Works; closing the window is not fully verified."),
-        .init(package: "ristretto", name: "Ristretto", executable: "ristretto", category: "Graphics", summary: "Image viewer", evidence: .partial, note: "Works; closing the window is not fully verified."),
-        .init(package: "feh", name: "feh", executable: "feh", category: "Graphics", summary: "Image viewer", evidence: .verified, note: ""),
-        .init(package: "libreoffice", name: "LibreOffice", executable: "libreoffice", category: "Office", summary: "Office suite", evidence: .untested, note: "Large install; not covered by automated tests yet."),
-        .init(package: "gimp", name: "GIMP", executable: "gimp", category: "Graphics", summary: "Image editor", evidence: .untested, note: "Not covered by automated tests yet."),
-        .init(package: "inkscape", name: "Inkscape", executable: "inkscape", category: "Graphics", summary: "Vector graphics editor", evidence: .untested, note: "Not covered by automated tests yet."),
-    ]
-}
-private struct CatalogRow: View {
-    let item: CatalogApplication
-    let installed: LinuxApplication?
-    let enabled: Bool
-    var install: () -> Void
-    var launch: (LinuxApplication) -> Void
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) { Text(item.name).font(.headline); Text(item.evidence.rawValue).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).foregroundColor(item.evidence.color).overlay(Capsule().stroke(item.evidence.color.opacity(0.6))) }
-                Text(item.category + " · " + item.summary).font(.caption).foregroundColor(.secondary)
-                if !item.note.isEmpty { Text(item.note).font(.caption2).foregroundColor(.secondary) }
-            }
-            Spacer()
-            if let app = installed { Button("Open") { launch(app) }.buttonStyle(.borderedProminent) }
-            else { Button("Install", action: install).buttonStyle(.bordered).disabled(!enabled) }
-        }.padding(.vertical, 4).accessibilityElement(children: .combine)
-    }
-}
 struct PackageView: View {
     let environment: LinuxEnvironment
     @ObservedObject var manager: EnvironmentManager
@@ -1306,94 +1257,139 @@ struct PackageView: View {
     @State private var resultsVisible = false
     @State private var details = ""
     @State private var log = ""
-    @State private var status = "No package operation requested"
+    private enum Status {
+        case idle, running, done, failed(String)
+        var text: String {
+            switch self {
+            case .idle: return "Ready"
+            case .running: return "Working, or interrupted"
+            case .done: return "Last action finished"
+            case .failed(let code): return "Last action failed (code \(code))"
+            }
+        }
+        var symbol: String {
+            switch self { case .idle, .done: return "checkmark.circle.fill"; case .running: return "hourglass"; case .failed: return "exclamationmark.triangle.fill" }
+        }
+        var color: Color { switch self { case .idle, .running: return .secondary; case .done: return .lrGood; case .failed: return .lrWarning } }
+    }
+    @State private var status = Status.idle
     @State private var pendingOperation: String?
     @State private var showConfirmation = false
     @State private var error: String?
     @State private var share: ExportItem?
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private var enabled: Bool { manager.active(environment) }
-    private var apps: [LinuxApplication] { enabled ? manager.graphical : [] }
+    /// The SteamOS image is read-only: packages can be listed, not changed.
+    private var writable: Bool { environment.distributionID != "steamos" }
+    private var named: Bool { PackageOperation.validName(query) }
     private var support: URL { LRRuntimeBridge.exchangeURL(environment.rootfsName).appendingPathComponent(".linuxrunner/gui") }
     var body: some View {
-        Form {
-            Section("Distribution") {
-                Text(environment.distribution + " · " + environment.architecture)
-                Text(enabled ? "Operations use this running environment's real package manager." : "Select this environment for the next launch, then reopen LinuxRunner.").font(.caption)
-                Text(status).font(.caption).textSelection(.enabled)
-                if environment.distributionID == "steamos" { Text("Experimental SteamOS image: installed-package inspection is available. Repository updates and package changes are not enabled.").font(.caption) }
-            }
-            if environment.distributionID == "debian" {
-                Section {
-                    ForEach(CatalogApplication.debian.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.package.contains(query.lowercased()) }) { item in
-                        CatalogRow(item: item, installed: apps.first { ($0.command as NSString).lastPathComponent == item.executable }, enabled: enabled,
-                                   install: { query = item.package; confirm("install") }, launch: run)
+        LRForm {
+            Section {
+                HStack(spacing: 14) {
+                    DistroBadge(distributionID: environment.flavor ?? environment.distributionID, size: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(environment.name).font(.headline)
+                        Label(enabled ? status.text : "Not running", systemImage: enabled ? status.symbol : "power")
+                            .font(.caption).foregroundColor(enabled ? status.color : .secondary)
                     }
-                } header: { Text("App Catalog") } footer: {
-                    Text("Verified: passed LinuxRunner's automated Mac tests. Partial: works with known gaps. Experimental: works in testing with open issues. Untested: no test evidence yet. Installation uses Debian's package manager in a Linux terminal.")
-                }
+                }.padding(.vertical, 2)
+                if !writable { Text("SteamOS packages can be listed here, but not changed.").font(.footnote).foregroundColor(.secondary) }
             }
-            Section("Packages") {
-                Button("Installed Packages") { execute("installed") }
-                Button("Refresh Repository Indexes") { execute("update") }
-                Button("Available Updates") { execute("updates") }
-                TextField("Package name or search term", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
-                Button("Search") { execute("search") }.disabled(environment.distributionID == "steamos" || !PackageOperation.validName(query))
-                Button("Package Details") { execute("details") }.disabled(!PackageOperation.validName(query))
-                Button("Install Package") { confirm("install") }.disabled(environment.distributionID == "steamos" || !PackageOperation.validName(query))
-                Button("Review Package Upgrade") { confirm("upgrade") }.disabled(environment.distributionID == "steamos" || !PackageOperation.validName(query))
-                Button("Review Removal", role: .destructive) { confirm("remove") }.disabled(environment.distributionID == "steamos" || !PackageOperation.validName(query))
-                Text("Output, dependency plans and progress open in a Linux terminal. Removal asks for confirmation there. Close the terminal when finished, then refresh the installed list. Cancellation during configuration may require Repair Center.").font(.caption)
+            Section {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                    TextField("Package name", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .submitLabel(.search).onSubmit { if named && writable { execute("search") } }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                            .buttonStyle(.plain).accessibilityLabel("Clear")
+                    }
+                }
+                if named {
+                    if writable { tool("Search", "text.magnifyingglass") { execute("search") } }
+                    tool("Show Details", "info.circle") { execute("details") }
+                    if writable {
+                        tool("Install \(query)…", "arrow.down.circle") { confirm("install") }
+                        tool("Update \(query)…", "arrow.up.circle") { confirm("upgrade") }
+                        Button(role: .destructive) { confirm("remove") } label: { Label("Remove \(query)…", systemImage: "trash") }
+                    }
+                }
+            } header: { Text("One Package") } footer: {
+                Text("Each action opens a terminal and shows what the distribution's package manager does.")
             }.disabled(!enabled)
+            Section("All Packages") {
+                tool("Installed Packages", "shippingbox") { execute("installed") }
+                tool("Available Updates", "arrow.triangle.2.circlepath") { execute("updates") }
+                tool("Refresh Package Lists", "arrow.clockwise") { execute("update") }
+            }.disabled(!enabled)
+            if !details.isEmpty {
+                Section("Details") { Text(details).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+            }
             if !packages.isEmpty {
-                Section("Package Results") {
+                Section("Results (\(packages.count))") {
                     ForEach(packages) { package in
                         Button { query = package.name; execute("details") } label: {
-                            VStack(alignment: .leading) {
-                                Text(package.name).font(.headline)
-                                Text([package.version, package.architecture, package.status].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
-                                if !package.summary.isEmpty { Text(package.summary).font(.caption) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(package.name).font(.body.weight(.medium)).foregroundColor(.primary)
+                                Text(package.summary.isEmpty ? package.version : package.summary).font(.caption).foregroundColor(.secondary).lineLimit(2)
                             }
                         }.disabled(!enabled)
                     }
                 }
             }
-            if !details.isEmpty { Section("Package Details") { Text(details).font(.caption).textSelection(.enabled) } }
-            Section("Installed Graphical Applications") {
-                Button("Refresh Applications") { loadApplications() }
-                if manager.discovering { ProgressView("Refreshing applications…") }
-                ForEach(apps) { app in Button("Launch " + app.name) { run(app) } }
-                Text("Detected from this environment's desktop entries; discovery does not guarantee runtime compatibility. Use Create Launcher for programs without desktop entries.").font(.caption)
+            Section {
+                tool("Check for Problems", "stethoscope") { execute("diagnose") }
+                tool("Check Dependencies", "point.3.connected.trianglepath.dotted") { execute("dependencies") }
+                if environment.distributionID == "debian" { tool("Finish Interrupted Installation…", "gearshape.2") { confirm("configure") } }
+                if writable { tool("Repair Packages…", "wrench.and.screwdriver") { confirm("repair") } }
+                tool("Reset Desktop Sessions", "macwindow.badge.plus") { LRRuntimeBridge.resetGraphicalSessions(); manager.refresh() }
+            } header: { Text("Repair Center") } footer: {
+                Text("The two checks change nothing. Repair saves a copy of the package database first; it cannot undo other changes, so export important files before it.")
             }.disabled(!enabled)
-            Section("Repair Center") {
-                Button("Diagnose Package State") { execute("diagnose") }
-                Button("Check Dependencies") { execute("dependencies") }
-                if environment.distributionID == "debian" { Button("Configure Interrupted Debian Packages") { confirm("configure") } }
-                Button("Check / Repair Package State") { confirm("repair") }.disabled(environment.distributionID == "steamos")
-                Button("Reset GUI Sessions") { LRRuntimeBridge.resetGraphicalSessions(); manager.refresh() }
-                Text("Repair runs native maintainer scripts and keeps a package-database metadata checkpoint inside Linux. It is not a full snapshot or automatic rollback. APT dependency repair asks for confirmation before changing packages. Safe diagnostic mode: use Diagnose and Check Dependencies before repair.").font(.caption)
-            }.disabled(!enabled)
-            Section("Diagnostics") {
-                if !log.isEmpty { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
-                Button("Export Diagnostic Report") {
+            Section {
+                if !log.isEmpty {
+                    DisclosureGroup { Text(log).font(.system(.caption2, design: .monospaced)).textSelection(.enabled) } label: { Label("Last Log", systemImage: "doc.plaintext") }
+                }
+                tool("Export Report…", "square.and.arrow.up") {
                     do { share = ExportItem(url: try LRRuntimeBridge.exportFullDiagnosticBundle()) } catch { self.error = error.localizedDescription }
                 }
-            }
-            if let error { Text(error).foregroundColor(.red) }
-        }.navigationTitle("Linux App Manager")
+                if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) }
+            } header: { Text("Help") }
+        }.navigationTitle("Package Tools").navigationBarTitleDisplayMode(.inline)
         .onAppear { resultsVisible = true; readResults(); loadApplications() }.onReceive(timer) { _ in readResults() }
         .onDisappear { resultsVisible = false; resultReadID = nil }
         .onChange(of: environment.rootfsName) { _ in
             resultReadID = nil; packages = []; details = ""; log = ""; previousResult = ""
-            status = "No package operation requested"; readResults(); loadApplications()
+            status = .idle; readResults(); loadApplications()
         }
-        .confirmationDialog("Confirm Package Operation", isPresented: $showConfirmation, titleVisibility: .visible) {
-            Button("Continue in Linux Terminal") { if let operation = pendingOperation { execute(operation) } }
+        .confirmationDialog(confirmationTitle, isPresented: $showConfirmation, titleVisibility: .visible) {
+            Button("Continue in Terminal") { if let operation = pendingOperation { execute(operation) } }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(pendingOperation == "install" ? "Install \(query) and its dependencies into \(environment.name)? Arch also synchronizes and upgrades the system to keep rolling dependencies consistent, with a separate pacman confirmation in the terminal." : pendingOperation == "upgrade" ? "Review an upgrade of \(query) and its dependencies. Arch requires a consistent system upgrade and shows that transaction in pacman before confirmation; Debian, Fedora and Alpine upgrade the named package." : pendingOperation == "remove" ? "Review removal of \(query) in \(environment.name). The terminal will list affected packages and ask before removing them. No purge or autoremove is requested." : environment.distributionID == "fedora" ? "Recheck the Fedora RPM database and dependencies. This check reports remaining inconsistencies; it does not automatically reconstruct the database or replace packages." : "Run package configuration/repair in \(environment.name). Maintainer scripts may update system configuration. A metadata checkpoint is saved first; this does not restore arbitrary filesystem changes.")
-        }
+        } message: { Text(confirmationMessage) }
         .sheet(item: $share) { ShareView(item: $0) }
+    }
+    private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: symbol) }
+    }
+    private var confirmationTitle: String {
+        switch pendingOperation {
+        case "install": return "Install \(query)?"
+        case "upgrade": return "Update \(query)?"
+        case "remove": return "Remove \(query)?"
+        case "configure": return "Finish the interrupted installation?"
+        default: return "Repair packages?"
+        }
+    }
+    private var confirmationMessage: String {
+        let rolling = ["arch", "manjaro"].contains(environment.distributionID ?? "")
+        switch pendingOperation {
+        case "install": return rolling ? "The whole system is updated with it, as rolling releases require. The terminal asks before it starts." : "Installs \(query) and what it needs into \(environment.name)."
+        case "upgrade": return rolling ? "The whole system is updated together, as rolling releases require. The terminal asks before it starts." : "Updates \(query) and what it needs in \(environment.name)."
+        case "remove": return "The terminal lists every package that would go and asks before removing it."
+        default: return environment.distributionID == "fedora" ? "Checks Fedora's package database again and lists what is still wrong. It does not replace packages by itself."
+            : "Runs the distribution's own repair. A copy of the package database is saved first; other changes cannot be undone."
+        }
     }
     private func confirm(_ operation: String) { pendingOperation = operation; showConfirmation = true }
     private func execute(_ operation: String) {
@@ -1431,8 +1427,8 @@ struct PackageView: View {
                 guard resultReadID == request else { return }
                 resultReadID = nil; packages = records; details = detailText; log = logText
                 if code != previousResult { previousResult = code; if code == "0" { loadApplications() } }
-                if code == "running" { status = "Operation running or interrupted; inspect terminal / Diagnose Package State." }
-                else if !code.isEmpty { status = code == "0" ? "Last package operation completed (exit 0)" : "Last operation failed (exit \(code)); inspect logs and Repair Center." }
+                if code == "running" { status = .running }
+                else if !code.isEmpty { status = code == "0" ? .done : .failed(code) }
             }
         }
     }
@@ -1462,6 +1458,12 @@ private struct FileSharingView: View {
     @State private var checking: String?
     @Environment(\.openURL) private var openURL
     private static let appFolderKey = "\u{1}app"
+    /// Where the Files app shows the shared folder. Its last part is a long id;
+    /// the first characters are enough to recognise it.
+    static func filesPath(_ environment: LinuxEnvironment) -> String {
+        let id = environment.rootfsName
+        return "Files › On My \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") › LinuxRunner › Shared › " + (id.count > 12 ? id.prefix(8) + "…" : id)
+    }
 
     /// One line from a check: whether Linux and iOS read, wrote and saw the same files.
     private func verdict(_ summary: String) -> (ok: Bool, text: String) {
@@ -1481,7 +1483,7 @@ private struct FileSharingView: View {
     @ViewBuilder private func result(_ key: String) -> some View {
         if let summary = checks[key] {
             let v = verdict(summary)
-            Label(v.text, systemImage: v.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.footnote.weight(.medium)).foregroundColor(v.ok ? .green : .orange)
+            Label(v.text, systemImage: v.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.footnote.weight(.medium)).foregroundColor(v.ok ? .lrGood : .lrWarning)
             if !v.ok { LRMoreInfo(title: "Details") { Text(summary).font(.caption.monospaced()).textSelection(.enabled) } }
         }
     }
@@ -1495,7 +1497,7 @@ private struct FileSharingView: View {
                     LRCard(title: "LinuxRunner Shared", symbol: "folder.fill", value: LRRuntimeBridge.isRunning() ? "Mounted" : "When Linux runs") {
                         VStack(alignment: .leading, spacing: 8) {
                             Label { Text("/mnt/LinuxRunnerShared  ·  ~/Shared").font(.caption.monospaced()).textSelection(.enabled) } icon: { Image(systemName: "terminal") }
-                            Label { Text("Files › On My iPhone › LinuxRunner › Shared › \(environment.rootfsName)").font(.caption).textSelection(.enabled) } icon: { Image(systemName: "folder") }
+                            Label { Text(Self.filesPath(environment)).font(.caption).textSelection(.enabled) } icon: { Image(systemName: "folder") }
                         }.foregroundStyle(.secondary)
                         HStack(spacing: 10) {
                             Button {
@@ -1503,10 +1505,10 @@ private struct FileSharingView: View {
                                 if let url = URL(string: "shareddocuments://" + iosURL.path) { openURL(url) }
                             } label: { Label("Files", systemImage: "arrow.up.forward.app").lineLimit(1) }
                             .accessibilityLabel("Open in Files")
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.lrPrimary)
                             NavigationLink(destination: ExchangeFilesView(environment: environment, manager: manager, share: $share)) { Label("Browse", systemImage: "list.bullet") }
-                                .buttonStyle(.bordered)
-                            checkButton(Self.appFolderKey) { done in LRRuntimeBridge.checkAppSharedFolder(done) }.buttonStyle(.bordered)
+                                .buttonStyle(.lrSecondary)
+                            checkButton(Self.appFolderKey) { done in LRRuntimeBridge.checkAppSharedFolder(done) }.buttonStyle(.lrSecondary)
                         }.font(.subheadline.weight(.semibold)).controlSize(.small)
                         result(Self.appFolderKey)
                     }
@@ -1525,26 +1527,26 @@ private struct FileSharingView: View {
                         let name = folder["name"] ?? "", available = folder["available"] == "yes"
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 10) {
-                                Image(systemName: available ? "folder.fill" : "exclamationmark.triangle.fill").foregroundColor(available ? .accentColor : .orange)
+                                Image(systemName: available ? "folder.fill" : "exclamationmark.triangle.fill").foregroundColor(available ? .accentColor : .lrWarning)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(folder["displayName"] ?? name).font(.subheadline.weight(.semibold))
                                     Text(folder["mountPoint"] ?? "").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
                                 Spacer()
-                                LRStatusPill(text: available ? "Linked" : "Unavailable", color: available ? .green : .orange)
+                                LRStatusPill(text: available ? "Linked" : "Unavailable", color: available ? .lrGood : .lrWarning)
                             }
-                            if !available { Text("Moved, disconnected or access revoked. Reconnect it, or remove and add it again.").font(.caption).foregroundStyle(.orange) }
+                            if !available { Text("Moved, disconnected or access revoked. Reconnect it, or remove and add it again.").font(.caption).foregroundStyle(.lrWarning) }
                             HStack(spacing: 10) {
                                 checkButton(name) { done in LRRuntimeBridge.checkSharedFolder(name, completion: done) }
                                 Button(role: .destructive) { pendingRemoval = folder } label: { Label("Remove", systemImage: "minus.circle") }
-                            }.buttonStyle(.bordered).controlSize(.small).font(.caption.weight(.semibold))
+                            }.buttonStyle(.lrSecondary).controlSize(.small).font(.caption.weight(.semibold))
                             result(name)
                         }
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
                     }
                     Button { picking = true } label: { Label("Add Folder…", systemImage: "folder.badge.plus").frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent).disabled(!LRRuntimeBridge.isRunning())
+                        .buttonStyle(.lrPrimary).disabled(!LRRuntimeBridge.isRunning())
                     if !LRRuntimeBridge.isRunning() { Text("Start Linux to add folders.").font(.caption).foregroundStyle(.secondary) }
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                     LRMoreInfo { Text("Linux programs read and write the folder where Files allows it; new files belong to the default Linux user. iCloud files download when opened. Removing a link never deletes the files.") }
@@ -1566,7 +1568,7 @@ private struct FileSharingView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("File Sharing").navigationBarTitleDisplayMode(.inline)
         .onAppear { folders = LRRuntimeBridge.sharedFolders() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -1632,6 +1634,10 @@ struct ExchangeFilesView: View {
     init(environment: LinuxEnvironment, manager: EnvironmentManager, share: Binding<ExportItem?>, relative: String = "") {
         self.environment = environment; self.manager = manager; _share = share; self.relative = relative
     }
+    private static func amount(_ bytes: Int64, _ total: Int64) -> String {
+        let done = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return total > 0 ? "\(done) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))" : done
+    }
     private var guestPath: String { "/mnt/LinuxRunnerShared" + (relative.isEmpty ? "" : "/" + relative) }
     private func refresh() {
         Task.detached {
@@ -1666,42 +1672,54 @@ struct ExchangeFilesView: View {
         } catch { failure = error.localizedDescription }
     }
     var body: some View {
-        List {
-            Section("Destination in Linux") {
-                Text(guestPath).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
-                Text("The selected Linux user also gets ~/Shared when that name is free. In iOS Files: On My iPhone/iPad → LinuxRunner → Shared → \(environment.rootfsName). Each environment has its own folder.").font(.caption).foregroundColor(.secondary)
-                Button("Import File Here") { importer = true }.disabled(manager.busy)
-                Button("New Folder") { folderName = ""; creatingFolder = true }.disabled(manager.busy)
+        LRList {
+            Section {
+                Button { importer = true } label: { Label("Import File…", systemImage: "square.and.arrow.down") }.disabled(manager.busy)
+                Button { folderName = ""; creatingFolder = true } label: { Label("New Folder…", systemImage: "folder.badge.plus") }.disabled(manager.busy)
+                if !relative.isEmpty {
+                    Button { exportParent((relative as NSString).lastPathComponent) } label: { Label("Export This Folder (ZIP)…", systemImage: "square.and.arrow.up") }.disabled(manager.busy)
+                }
                 if let operation {
                     let bytes = progress["bytes"]?.int64Value ?? 0, total = progress["total"]?.int64Value ?? 0
-                    if total > 0 { ProgressView(value: Double(bytes), total: Double(total)) }
-                    Text("Transferred \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))").font(.caption)
-                    Button("Cancel Transfer", role: .cancel) { operation.cancel() }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if total > 0 { ProgressView(value: Double(min(bytes, total)), total: Double(total)) }
+                        HStack {
+                            Text(Self.amount(bytes, total))
+                                .font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                            Spacer()
+                            Button("Cancel") { operation.cancel() }.font(.caption.weight(.semibold)).buttonStyle(.borderless)
+                        }
+                    }
                 }
-                if let failure { Text(failure).font(.footnote).foregroundColor(.orange).textSelection(.enabled) }
+                if let failure { Label(failure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) }
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(relative.isEmpty ? "In Linux: \(guestPath) or ~/Shared" : "In Linux: \(guestPath)").textSelection(.enabled)
+                    if relative.isEmpty { Text("In iOS: " + FileSharingView.filesPath(environment)) }
+                }
             }
             Section("Files") {
                 ForEach(entries) { entry in
                     if entry.directory {
                         NavigationLink(destination: ExchangeFilesView(environment: environment, manager: manager, share: $share, relative: relative.isEmpty ? entry.name : relative + "/" + entry.name)) {
                             Label(entry.name, systemImage: "folder")
-                        }.contextMenu { Button("Export Folder as ZIP") { export(entry) } }
+                        }.contextMenu { Button { export(entry) } label: { Label("Export as ZIP…", systemImage: "square.and.arrow.up") } }
                     } else {
                         Button { selected = entry } label: {
-                            HStack { Label(entry.name, systemImage: "doc"); Spacer(); Text(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)).font(.caption).foregroundColor(.secondary) }
+                            HStack { Label(entry.name, systemImage: "doc").foregroundColor(.primary); Spacer(); Text(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)).font(.caption).foregroundColor(.secondary) }
                         }.disabled(manager.busy)
                     }
                 }
-                if entries.isEmpty { Text("No visible files in this folder.").foregroundColor(.secondary) }
+                if entries.isEmpty { Text("This folder is empty.").foregroundColor(.secondary) }
             }
-            if !relative.isEmpty { Section { Button("Export This Folder as ZIP") { let leaf = (relative as NSString).lastPathComponent; exportParent(leaf) }.disabled(manager.busy) } }
             if relative.isEmpty {
-                Section("Existing Files") { NavigationLink("Previous Downloads Exchange", destination: LegacyExchangeFilesView(environment: environment, manager: manager, share: $share)) }
+                Section { NavigationLink("Old Downloads Folder", destination: LegacyExchangeFilesView(environment: environment, manager: manager, share: $share)) }
             }
-            Section { Text("Transfers stream data up to 512 MiB. Existing names are preserved. Exporting a directory creates a ZIP; links and special files are refused. Save changes before exporting a file that another app is editing.").font(.caption).foregroundColor(.secondary) }
+            Section { Text("One file can be up to 512 MB. Existing files are never overwritten. A folder is exported as a ZIP, without symbolic links.").font(.footnote).foregroundColor(.secondary) }
         }.navigationTitle(relative.isEmpty ? "Shared Files" : (relative as NSString).lastPathComponent)
-            .onAppear(perform: refresh).toolbar { Button("Refresh", action: refresh) }
-            .onReceive(tick) { _ in if let operation { progress = operation.snapshot() as? [String: NSNumber] ?? [:] } }
+            .onAppear(perform: refresh).refreshable { await MainActor.run { refresh() } }
+            .toolbar { Button(action: refresh) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh") }
+            .onReceive(tick) { _ in if let operation { progress = operation.snapshot() } }
             .fileImporter(isPresented: $importer, allowedContentTypes: [.data], onCompletion: imported)
             .sheet(item: $save, onDismiss: { if let snapshot { LRRuntimeBridge.deleteExport(snapshot) }; snapshot = nil }) { item in SaveToFilesPicker(url: item.url) { save = nil } }
             .confirmationDialog("Export File", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
@@ -1734,13 +1752,13 @@ private struct LegacyExchangeFilesView: View {
     @State private var leaves: [String] = []
     @State private var importer = false
     var body: some View {
-        List {
+        LRList {
             Section {
-                Text("Shared folder: /home/mobile/Downloads").font(.subheadline).textSelection(.enabled)
-                Text("Copy files here in Linux to export them. Import supports regular files up to 512 MiB and preserves existing names.").font(.caption)
+                Text("/home/mobile/Downloads").font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                Text("Used by earlier versions of LinuxRunner. New files are better kept in Shared Files.").font(.caption).foregroundColor(.secondary)
                 Button("Import File") { importer = true }.disabled(manager.busy)
             }
-            Section("Files — tap to export") {
+            Section("Tap a file to export it") {
                 ForEach(leaves, id: \.self) { leaf in
                     Button(leaf) {
                         manager.busy = true
@@ -1753,9 +1771,9 @@ private struct LegacyExchangeFilesView: View {
                         }
                     }.disabled(manager.busy)
                 }
-                if leaves.isEmpty { Text("No files in the shared folder.").foregroundColor(.secondary) }
+                if leaves.isEmpty { Text("This folder is empty.").foregroundColor(.secondary) }
             }
-        }.navigationTitle("Files")
+        }.navigationTitle("Old Downloads Folder")
          .onAppear(perform: refresh)
          .toolbar { Button("Refresh", action: refresh) }
          .fileImporter(isPresented: $importer, allowedContentTypes: [.data]) { result in
@@ -1775,39 +1793,6 @@ private struct LegacyExchangeFilesView: View {
             guard !$0.lastPathComponent.hasPrefix("."), let info = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
             return info.isRegularFile == true && info.isSymbolicLink != true
         }.map(\.lastPathComponent).sorted()
-    }
-}
-
-struct DiagnosticsView: View {
-    @ObservedObject var manager: EnvironmentManager
-    @Binding var share: ExportItem?
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        NavigationView {
-            List {
-                Section("Runtime") {
-                    Text("App: \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
-                    Text("Source: \(Bundle.main.infoDictionary?["LinuxRunnerSourceCommit"] as? String ?? "unknown") · iSH-derived runtime")
-                    Text("Guest: ARM64 · " + ((LRRuntimeBridge.jitStatusReport() as? [String: Any])?["state"] as? String ?? "Interpreter Active"))
-                    Text("Host: \(UIDevice.current.systemName) \(UIDevice.current.systemVersion) · ARM64")
-                    Text(LRRuntimeBridge.runtimeStatus())
-                    ForEach(manager.environments.filter(manager.active)) { env in
-                        Text("\(env.distribution) \(env.rootfsVersion) · \(manager.size(env))")
-                    }
-                }
-                Section("Diagnostics") {
-                    Text("Categories: EXEC, SYSCALL, FS, MEMORY, SIGNAL, NETWORK, LOADER, UI. This export includes app events and instruction-fault metadata. Detailed syscall tracing is a developer build option.").font(.caption)
-                    Button("Export Diagnostics") {
-                        do {
-                            let url = try LRRuntimeBridge.exportLogs()
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { share = ExportItem(url: url) }
-                        } catch { manager.error = error.localizedDescription }
-                    }
-                    ForEach(Array(manager.logs.enumerated()), id: \.offset) { _, line in Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
-                }
-            }.navigationTitle("Diagnostics").toolbar { Button("Done") { dismiss() } }
-        }.navigationViewStyle(.stack)
     }
 }
 
@@ -1833,37 +1818,37 @@ struct DeveloperDiagnosticsView: View {
     } }
     var body: some View {
         NavigationView {
-            List {
-                Section("Runtime health") { ForEach(health.keys.sorted(), id: \.self) { key in HStack { Text(key); Spacer(); Text(String(describing: health[key] ?? "unavailable")).foregroundColor(.secondary).textSelection(.enabled) } } }
+            LRList {
+                Section("Runtime") { ForEach(health.keys.sorted(), id: \.self) { key in HStack { Text(key); Spacer(); Text(String(describing: health[key] ?? "unavailable")).foregroundColor(.secondary).textSelection(.enabled) } } }
                 Section("Logging") {
                     Picker("Level", selection: $level) { ForEach(DiagnosticLevel.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
-                    Text("TRACE records successful calls and has substantial overhead. Logs rotate at 1 MiB.").font(.caption)
+                    Text("Trace records every system call and slows Linux down a lot.").font(.caption).foregroundColor(.secondary)
                     Stepper("Previous log files: \(retention)", value: $retention, in: 1...16).onChange(of: retention) { value in DiagnosticCenter.setRetention(value) }
                     TextField("Guest PID/TID (optional)", text: $pid).keyboardType(.numberPad)
                     TextField("Syscall number (optional)", text: $syscall).keyboardType(.numberPad)
-                    Button("Apply tracing filters") { LRRuntimeBridge.configureDiagnostics(Int32(level), process: Int32(pid) ?? -1, syscall: Int32(syscall) ?? -1, errorsOnly: level < 4) }
+                    Button("Apply") { LRRuntimeBridge.configureDiagnostics(Int32(level), process: Int32(pid) ?? -1, syscall: Int32(syscall) ?? -1, errorsOnly: level < 4) }
                 }
-                Section("Live logs") {
+                Section("Live Log") {
                     Picker("Category", selection: $category) { Text("All").tag("All"); ForEach(Array(Set(entries.compactMap { $0["category"] as? String })).sorted(), id: \.self) { Text($0).tag($0) } }
                     Picker("Severity", selection: $severity) { Text("All").tag("All"); ForEach(DiagnosticLevel.allCases, id: \.rawValue) { Text($0.label).tag($0.label) } }
                     TextField("Search messages", text: $search)
                     ForEach(Array(filtered.enumerated()), id: \.offset) { _, entry in
                         VStack(alignment: .leading) {
-                            Text("\(entry["level"] ?? "") · \(entry["category"] ?? "") · PID \(entry["pid"] ?? 0)").font(.caption).foregroundColor(.secondary)
+                            Text("\(entry["level"] as? String ?? "") · \(entry["category"] as? String ?? "") · PID \((entry["pid"] as? NSNumber)?.intValue ?? 0)").font(.caption).foregroundColor(.secondary)
                             Text(entry["message"] as? String ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
                     }
                 }
                 Section {
-                    Button("Copy Filtered Logs") { UIPasteboard.general.string = filtered.map { String(describing: $0["message"] ?? "") }.joined(separator: "\n") }
-                    Button("Export Full Diagnostic Bundle") {
+                    Button("Copy Shown Entries") { UIPasteboard.general.string = filtered.map { String(describing: $0["message"] ?? "") }.joined(separator: "\n") }
+                    Button("Export Report…") {
                         Task.detached {
                             do { let url = try LRRuntimeBridge.exportFullDiagnosticBundle(); await MainActor.run { share = ExportItem(url: url) } }
                             catch { await MainActor.run { failure = error.localizedDescription } }
                         }
                     }
-                    Text("Export includes redacted diagnostic records and recent display logs. Browser profiles, cookies, keys, input payloads and arbitrary application output are excluded.").font(.caption)
-                    if let failure { Text(failure).foregroundColor(.red) }
+                    Text("Contains LinuxRunner's own records and recent display logs. Passwords, cookies, keys and what you typed are left out.").font(.caption).foregroundColor(.secondary)
+                    if let failure { Text(failure).foregroundColor(.lrBad) }
                 }
             }.navigationTitle("Developer Diagnostics").toolbar { Button("Done") { dismiss() } }
         }.navigationViewStyle(.stack).onAppear(perform: refresh).onReceive(tick) { _ in refresh() }.sheet(item: $share) { ShareView(item: $0) }
@@ -1873,18 +1858,53 @@ struct DeveloperDiagnosticsView: View {
 
 struct StorageManagementView: View {
     let environments: [LinuxEnvironment]
-    @State private var usage: [String: Int64] = [:]
+    private struct Item: Identifiable, Sendable { let id = UUID(); let title: String; let bytes: Int64; var part = false }
+    private struct Usage: Identifiable, Sendable { let id: UUID; let name: String; let badge: String?; let items: [Item] }
+    @State private var distributions: [Usage] = []
+    @State private var app: [Item] = []
+    @State private var total: Int64?
     @State private var free: Int64?
+    @State private var temporary: Int64 = 0
     @State private var cleaning = false
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private var summary: String {
+        guard let free else { return "used by LinuxRunner" }
+        return "used by LinuxRunner · \(size(free)) free"
+    }
+    private func row(_ item: Item) -> some View {
+        HStack {
+            Text(item.title).foregroundColor(item.part ? .secondary : .primary).padding(.leading, item.part ? 16 : 0)
+            Spacer()
+            Text(size(item.bytes)).foregroundColor(.secondary).font(.body.monospacedDigit())
+        }.font(item.part ? .subheadline : .body)
+    }
     var body: some View {
-        List {
-            Section("Persistent storage") { ForEach(usage.keys.sorted(), id: \.self) { key in HStack { Text(key); Spacer(); Text(ByteCountFormatter.string(fromByteCount: usage[key] ?? 0, countStyle: .file)) } } }
-            Section { if let free { Text("Host available: \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))") }
-                Button("Clean Temporary Files") { cleaning = true }
-                Text("Removes only LinuxRunner's inactive installation staging files. User files, environments, packages and browser profiles are preserved.").font(.caption)
+        LRList {
+            Section {
+                HStack(spacing: 14) {
+                    LRIconTile(symbol: "internaldrive.fill", size: 48)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(total.map(size) ?? "Measuring…").font(.title2.weight(.semibold).monospacedDigit())
+                        Text(summary).font(.subheadline).foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if total == nil { ProgressView() }
+                }.padding(.vertical, 6)
             }
-        }.navigationTitle("Storage").onAppear(perform: measure)
-        .confirmationDialog("Remove inactive temporary installation files?", isPresented: $cleaning) { Button("Clean Temporary Files") {
+            ForEach(distributions) { usage in
+                Section {
+                    ForEach(usage.items) { row($0) }
+                } header: {
+                    HStack(spacing: 8) { DistroBadge(distributionID: usage.badge, size: 20); Text(usage.name) }
+                }
+            }
+            if !app.isEmpty { Section("LinuxRunner") { ForEach(app) { row($0) } } }
+            Section {
+                Button { cleaning = true } label: { Label("Clean Up Unfinished Installations", systemImage: "trash") }.disabled(temporary == 0)
+            } footer: { Text("Removes only what an interrupted installation left behind. Distributions, files and packages stay.") }
+        }
+        .listStyle(.insetGrouped).navigationTitle("Storage").onAppear(perform: measure).refreshable { await MainActor.run { measure() } }
+        .confirmationDialog("Clean up unfinished installations?", isPresented: $cleaning, titleVisibility: .visible) { Button("Clean Up", role: .destructive) {
             let staging = LRRuntimeBridge.managedStorageURL().appendingPathComponent("installer-temporary")
             // Installer creates this namespace exclusively; no rootfs/exchange paths.
             if !UserDefaults.standard.bool(forKey: "InstallerActive") { try? FileManager.default.removeItem(at: staging) }
@@ -1894,19 +1914,28 @@ struct StorageManagementView: View {
     private func measure() {
         let items = environments
         Task.detached(priority: .utility) {
-            var values: [String: Int64] = [:]
-            for e in items where LRRuntimeBridge.keptCopy(e.rootfsName) != nil {
-                values["\(e.name) kept copy (partly shared)"] = StorageUsage.bytes(LRRuntimeBridge.keptCopyURL(e.rootfsName))
+            let usages = items.map { e -> Usage in
+                let root = LRRuntimeBridge.rootURL(e.rootfsName)
+                var rows = [Item(title: "Linux system", bytes: StorageUsage.bytes(root)),
+                            Item(title: "of it, downloaded packages", bytes: StorageUsage.bytes(root.appendingPathComponent("data/var/cache")), part: true),
+                            // The shared folder, plus the exchange folder of earlier versions.
+                            Item(title: "Shared files", bytes: StorageUsage.bytes(LRRuntimeBridge.sharedExchangeURL(e.rootfsName)) + StorageUsage.bytes(LRRuntimeBridge.exchangeURL(e.rootfsName)))]
+                if LRRuntimeBridge.keptCopy(e.rootfsName) != nil {
+                    rows.append(Item(title: "Copy kept from the upgrade", bytes: StorageUsage.bytes(LRRuntimeBridge.keptCopyURL(e.rootfsName))))
+                }
+                return Usage(id: e.id, name: e.name, badge: e.flavor ?? e.distributionID, items: rows)
             }
-            for e in items { values["\(e.name) rootfs"] = StorageUsage.bytes(LRRuntimeBridge.rootURL(e.rootfsName)); values["\(e.name) shared files"] = StorageUsage.bytes(LRRuntimeBridge.exchangeURL(e.rootfsName)); values["\(e.name) package cache (part of rootfs)"] = StorageUsage.bytes(LRRuntimeBridge.rootURL(e.rootfsName).appendingPathComponent("data/var/cache")) }
             let base = LRRuntimeBridge.managedStorageURL()
-            values["Diagnostics"] = StorageUsage.bytes(base.deletingLastPathComponent().appendingPathComponent("LinuxRunnerDiagnostics"))
-            values["Installation downloads"] = StorageUsage.bytes(base.appendingPathComponent("downloads"))
-            values["Installation staging"] = StorageUsage.bytes(base.appendingPathComponent("installer-temporary"))
-            values["Total persistent container"] = StorageUsage.bytes(base)
-            values["Bundled application"] = StorageUsage.bytes(Bundle.main.bundleURL)
+            let unfinished = StorageUsage.bytes(base.appendingPathComponent("installer-temporary"))
+            let own = [Item(title: "App", bytes: StorageUsage.bytes(Bundle.main.bundleURL)),
+                       Item(title: "Installation downloads", bytes: StorageUsage.bytes(base.appendingPathComponent("downloads"))),
+                       Item(title: "Unfinished installations", bytes: unfinished),
+                       Item(title: "Logs", bytes: StorageUsage.bytes(base.deletingLastPathComponent().appendingPathComponent("LinuxRunnerDiagnostics")))]
+            // Shared files and saved updates live in Documents, outside the container.
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first.map(StorageUsage.bytes) ?? 0
+            let everything = StorageUsage.bytes(base) + documents + own[0].bytes + own[3].bytes
             let available = try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-            await MainActor.run { usage = values; free = available }
+            await MainActor.run { distributions = usages; app = own; total = everything; free = available; temporary = unfinished }
         }
     }
 }
@@ -1937,10 +1966,10 @@ struct JITPresentation {
         }
         var tint: Color {
             switch self {
-            case .active: return .green
+            case .active: return .lrGood
             case .available, .activating: return .accentColor
             case .setupRequired, .off: return .secondary
-            case .unavailable, .failed: return .orange
+            case .unavailable, .failed: return .lrWarning
             }
         }
     }
@@ -1991,7 +2020,7 @@ struct ExecutionEngineView: View {
                     modeCard
                     detailsCard
                 } else {
-                    infoCard("This build is interpreter-only. The JIT-capable LinuxRunner build adds activation here; the interpreter remains available there too.")
+                    infoCard("This build of LinuxRunner has no JIT. Linux runs on the interpreter.")
                 }
                 compatibilityCard
             }
@@ -1999,13 +2028,13 @@ struct ExecutionEngineView: View {
             .animation(.easeOut(duration: 0.2), value: presentation.state.title)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pairing.phase)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("JIT").navigationBarTitleDisplayMode(.inline)
         .alert("Retry JIT Activation?", isPresented: $confirmJITRetry) {
             Button("Cancel", role: .cancel) { }
             Button("Retry JIT") { activate(retryQuarantined: true) }
         } message: {
-            Text("An earlier activation ended before verification. Save your Linux work first: another attempt may close LinuxRunner. This retries the method for this iOS version once; automatic retries remain blocked if it fails again.")
+            Text("Last time, LinuxRunner closed while turning JIT on. Save your Linux work first: it may close again. If it does, LinuxRunner will not try by itself.")
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if requested { activateWhenAttached() } else { refresh() }
@@ -2032,17 +2061,17 @@ struct ExecutionEngineView: View {
                 HStack(spacing: 20) {
                     metric("Running", active ? "JIT" : "Interpreter")
                     metric("Debugger", debugger ? "Attached" : "None")
-                    metric("Translated", "\((report["blocks"] as? NSNumber)?.uint64Value ?? 0)")
+                    metric("Code blocks", ((report["blocks"] as? NSNumber)?.uint64Value ?? 0).formatted())
                 }.padding(.top, 4)
             }
         }
         .padding(20).frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private var heroDetail: String {
         switch presentation.state {
         case .active: return (report["state"] as? String) == "JIT Initializing"
-            ? "The code region is verified. Guest code is translated as soon as Linux runs." : "LinuxRunner runs translated ARM64 code; code it cannot translate stays on the interpreter."
+            ? "Ready. It starts working as soon as Linux runs." : "Linux programs run as native code on this device."
         case .available: return "A debugger is attached. Tap Activate JIT to verify and start it."
         case .activating: return builtIn.busy != nil ? "Enabling JIT inside LinuxRunner…" : "Waiting for StikDebug. Return to LinuxRunner when it says JIT was enabled."
         case .setupRequired: return builtInReady ? "Ready to enable. Connect LocalDevVPN, then tap Enable JIT." : "JIT needs a one-time setup: a pairing file and LocalDevVPN. The interpreter keeps working meanwhile."
@@ -2060,38 +2089,38 @@ struct ExecutionEngineView: View {
             if builtInReady {
                 Button { enableBuiltIn() } label: {
                     HStack(spacing: 8) {
-                        if builtIn.busy != nil { ProgressView().tint(.white) }
+                        if builtIn.busy != nil { ProgressView().tint(LR.onAccent) }
                         Label(builtIn.busy == "Enabling" ? "Enabling…" : "Enable JIT", systemImage: "bolt.fill").font(.body.weight(.semibold))
                     }.frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent).tint(.orange)
+                .buttonStyle(.lrPrimary)
                 .disabled(builtIn.busy != nil)
                 if stikDebugInstalled { Button("Use StikDebug Instead") { requestAttachment() }.font(.footnote).frame(maxWidth: .infinity) }
             } else {
                 Button { requestAttachment() } label: {
                     Label(debugger ? "Activate JIT" : "Activate with StikDebug", systemImage: "bolt.fill").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent).tint(.orange)
+                .buttonStyle(.lrPrimary)
                 .disabled(presentation.state == .activating)
             }
             Button("Check Again") {
                 if report["activationQuarantined"] as? Bool == true { confirmJITRetry = true } else { activate() }
             }
             .frame(maxWidth: .infinity)
-            if let message { Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let message { Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(.lrWarning).fixedSize(horizontal: false, vertical: true) }
             Text(txm
-                 ? "This device needs StikDebug's universal.js script. LinuxRunner asks StikDebug for it, then prepares its code region while StikDebug stays attached."
-                 : "StikDebug attaches to LinuxRunner and detaches; LinuxRunner then checks that iOS allows its code region.")
+                 ? "StikDebug uses its universal.js script on this device. Allow it when StikDebug asks."
+                 : "StikDebug opens, enables JIT and brings you back here.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var builtInCard: some View {
-        card("Built-in JIT", symbol: "bolt.badge.checkmark.fill") {
+        card("Built-in JIT", symbol: "checkmark.shield.fill") {
             if let reason = BuiltInJIT.unavailableReason {
                 Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Enables JIT inside LinuxRunner, without opening another app. It needs this iPhone's pairing file once and LocalDevVPN connected while it enables JIT.")
+                Text("Turns on JIT without opening another app. Pair once, and connect LocalDevVPN each time you enable it.")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 step(1, "Pair with this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")", done: builtIn.hasPairingFile, detail: builtIn.hasPairingFile
                      ? "Paired. The pairing stays on this device."
@@ -2099,29 +2128,25 @@ struct ExecutionEngineView: View {
                         ? "Pair right here: no computer needed."
                         : "Pairing on the device needs iOS 27. Make a pairing file once on a computer (jitterbugpair or iloader, or export it from SideStore) and import it.")
                 pairingPanel
-                step(2, "LocalDevVPN", done: nil, detail: vpnInstalled ? "Installed. Connect it (on Wi-Fi) before enabling JIT." : "Install LocalDevVPN from the App Store and connect it. iOS's developer services are reached through it; nothing leaves the iPhone.")
+                step(2, "LocalDevVPN", done: nil, detail: vpnInstalled ? "Installed. Connect it (on Wi-Fi) before enabling JIT." : "Install it from the App Store and connect it. Nothing leaves the iPhone.")
                 if vpnInstalled, let url = URL(string: "localdevvpn://enable") {
-                    Button { UIApplication.shared.open(url) } label: { Label("Open LocalDevVPN", systemImage: "network.badge.shield.half.filled").frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(.bordered)
+                    Button { UIApplication.shared.open(url) } label: { Label("Open LocalDevVPN", systemImage: "network.badge.shield.half.filled").frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(.lrSecondary)
                 }
                 step(3, "Developer Mode", done: nil, detail: "Settings › Privacy & Security › Developer Mode, if iOS shows it.")
-                step(4, "Check and enable", done: presentation.state == .active, detail: "Check Setup mounts Apple's Developer Disk Image the first time (a download of about 20 MB). Enable JIT then attaches and LinuxRunner verifies JIT itself.")
-                HStack(spacing: 10) {
-                    Button { builtIn.prepare() } label: {
-                        HStack(spacing: 6) { if builtIn.busy == "Preparing" { ProgressView() }; Text("Check Setup") }.frame(maxWidth: .infinity, minHeight: 36)
-                    }.buttonStyle(.bordered).disabled(!builtIn.hasPairingFile || builtIn.busy != nil)
-                    Button { enableBuiltIn() } label: { Text("Enable JIT").frame(maxWidth: .infinity, minHeight: 36) }
-                        .buttonStyle(.borderedProminent).tint(.orange).disabled(!builtIn.hasPairingFile || builtIn.busy != nil || presentation.state == .active)
-                }
+                step(4, "Check, then enable", done: presentation.state == .active, detail: "Check Setup downloads about 20 MB from Apple the first time. Then tap Enable JIT above.")
+                Button { builtIn.prepare() } label: {
+                    HStack(spacing: 6) { if builtIn.busy == "Preparing" { ProgressView() }; Text("Check Setup") }.frame(maxWidth: .infinity, minHeight: 36)
+                }.buttonStyle(.lrSecondary).disabled(!builtIn.hasPairingFile || builtIn.busy != nil)
                 if let text = builtIn.lastMessage {
                     Label(text, systemImage: builtIn.lastOK ? "checkmark.circle.fill" : (builtIn.busy != nil ? "hourglass" : "exclamationmark.triangle.fill"))
-                        .font(.footnote).foregroundStyle(builtIn.lastOK ? .green : (builtIn.busy != nil ? .secondary : .orange)).fixedSize(horizontal: false, vertical: true)
+                        .font(.footnote).foregroundStyle(builtIn.lastOK ? .lrGood : (builtIn.busy != nil ? .secondary : .lrWarning)).fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle(isOn: Binding(get: { builtIn.automatic }, set: { builtIn.automatic = $0 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Enable at Launch").font(.subheadline.weight(.medium))
                         Text("When LocalDevVPN is connected, JIT is enabled each time LinuxRunner opens.").font(.caption).foregroundStyle(.secondary)
                     }
-                }.tint(.orange).disabled(!builtIn.hasPairingFile)
+                }.disabled(!builtIn.hasPairingFile)
             }
         }
     }
@@ -2135,7 +2160,7 @@ struct ExecutionEngineView: View {
                         ForEach(Array(code.enumerated()), id: \.offset) { _, digit in
                             Text(String(digit)).font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                                 .frame(width: 40, height: 52)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LR.raised))
                         }
                     }
                     .accessibilityElement(children: .ignore).accessibilityLabel("Pairing code \(code)")
@@ -2151,37 +2176,37 @@ struct ExecutionEngineView: View {
                 }
                 HStack(spacing: 10) {
                     if let settings = URL(string: UIApplication.openSettingsURLString) {
-                        Button { UIApplication.shared.open(settings) } label: { Label("Open Settings", systemImage: "gear").frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(.borderedProminent).tint(.orange)
+                        Button { UIApplication.shared.open(settings) } label: { Label("Open Settings", systemImage: "gear").frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(.lrPrimary)
                     }
-                    Button("Cancel", role: .cancel) { pairing.cancel() }.buttonStyle(.bordered)
+                    Button("Cancel", role: .cancel) { pairing.cancel() }.buttonStyle(.lrSecondary)
                 }
             }
             .padding(14).frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.orange.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor.opacity(0.10)))
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
         default:
             VStack(spacing: 8) {
                 if case .paired(let device) = pairing.phase {
-                    Label("Paired with \(device)", systemImage: "checkmark.seal.fill").font(.footnote.weight(.semibold)).foregroundStyle(.green)
+                    Label("Paired with \(device)", systemImage: "checkmark.seal.fill").font(.footnote.weight(.semibold)).foregroundStyle(.lrGood)
                 }
                 if case .failed(let reason) = pairing.phase {
-                    Label(reason, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Label(reason, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.lrWarning).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 10) {
                     if OnDevicePairing.isSupported {
                         Button { pairing.start() } label: { Label(builtIn.hasPairingFile ? "Pair Again" : "Pair on This Device", systemImage: "link.badge.plus").frame(maxWidth: .infinity, minHeight: 36) }
-                            .buttonStyle(.borderedProminent).tint(builtIn.hasPairingFile ? .gray : .orange)
+                            .buttonStyle(LRButtonStyle(primary: !builtIn.hasPairingFile))
                     }
                     Button { importingPairing = true } label: { Label(OnDevicePairing.isSupported ? "Import" : (builtIn.hasPairingFile ? "Replace File" : "Import Pairing File"), systemImage: "doc.badge.plus").frame(maxWidth: .infinity, minHeight: 36) }
-                        .buttonStyle(.bordered)
-                    if builtIn.hasPairingFile { Button(role: .destructive) { builtIn.removePairing() } label: { Image(systemName: "trash").frame(minHeight: 36) }.buttonStyle(.bordered).accessibilityLabel("Remove pairing") }
+                        .buttonStyle(.lrSecondary)
+                    if builtIn.hasPairingFile { Button(role: .destructive) { builtIn.removePairing() } label: { Image(systemName: "trash").frame(minHeight: 36) }.buttonStyle(.lrSecondary).accessibilityLabel("Remove pairing") }
                 }
             }
         }
     }
     private func pairingInstruction(_ number: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(number).font(.caption.weight(.bold)).foregroundColor(.white).frame(width: 18, height: 18).background(Circle().fill(Color.orange))
+            Text(number).font(.caption.weight(.bold)).foregroundColor(LR.onAccent).frame(width: 18, height: 18).background(Circle().fill(Color.accentColor))
             Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -2199,15 +2224,15 @@ struct ExecutionEngineView: View {
             step(4, "Connect LocalDevVPN", done: vpnInstalled ? nil : false, detail: "StikDebug talks to iOS through this local VPN on Wi-Fi. Nothing leaves the iPhone.")
             step(5, "Tap Activate with StikDebug", done: presentation.state == .active, detail: txm ? "StikDebug asks to use universal.js: allow it." : "Return to LinuxRunner when StikDebug finishes.")
             if !stikDebugInstalled, let url = URL(string: "https://stikdebug.xyz") {
-                Link(destination: url) { Label("Get StikDebug", systemImage: "safari").frame(maxWidth: .infinity, minHeight: 40) }.buttonStyle(.bordered)
+                Link(destination: url) { Label("Get StikDebug", systemImage: "safari").frame(maxWidth: .infinity, minHeight: 40) }.buttonStyle(.lrSecondary)
             }
         }
     }
     private func step(_ number: Int, _ title: String, done: Bool?, detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().fill(done == true ? Color.green : Color(.tertiarySystemGroupedBackground)).frame(width: 26, height: 26)
-                if done == true { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundColor(.white) }
+                Circle().fill(done == true ? LR.good : LR.raised).frame(width: 26, height: 26)
+                if done == true { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundColor(LR.onAccent) }
                 else { Text("\(number)").font(.caption.weight(.semibold)) }
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -2236,7 +2261,7 @@ struct ExecutionEngineView: View {
             row("Runtime state", report["state"] as? String ?? "")
             row("Native code", "\((report["code_kb"] as? NSNumber)?.uint64Value ?? 0) KB")
             row("Native segments", "\((report["segments"] as? NSNumber)?.uint64Value ?? 0)")
-            row("Method", txm ? "Prepared region (TXM, universal.js)" : "Classic (debugger-assisted)")
+            row("Method", txm ? "universal.js (TXM)" : "Classic")
             row("StikDebug", stikDebugInstalled ? "Installed" : "Not found")
             row("Built-in helper", BuiltInJIT.unavailableReason == nil ? (builtIn.hasPairingFile ? "Ready" : "Needs pairing file") : "Unavailable")
             row("iOS", report["os"] as? String ?? "")
@@ -2257,14 +2282,14 @@ struct ExecutionEngineView: View {
     }
 
     private var compatibilityCard: some View {
-        card("Compatibility", symbol: "iphone.gen3") {
-            Text("JIT works on the iOS versions StikDebug supports; on iOS 26 and later, newer devices use its universal.js script. It needs Wi-Fi with LocalDevVPN while activating; once active it lasts until LinuxRunner is closed. The JIT translates guest code to native ARM64 and falls back to the interpreter for anything it does not handle, so programs behave the same either way. Measured speed-ups depend on the workload.")
+        card("Good to Know", symbol: "lightbulb") {
+            Text("JIT stays on until LinuxRunner is closed. Programs behave the same with and without it: code the JIT cannot translate runs on the interpreter.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
     private func infoCard(_ text: String) -> some View {
         Text(text).font(.footnote).foregroundStyle(.secondary).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private func card<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2272,7 +2297,7 @@ struct ExecutionEngineView: View {
             content()
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
     private func row(_ label: String, _ value: String) -> some View {
         HStack { Text(label).foregroundStyle(.secondary); Spacer(); Text(value).multilineTextAlignment(.trailing) }.font(.footnote)
@@ -2323,27 +2348,29 @@ struct ExecutionEngineView: View {
     }
 }
 
-private struct LabeledRow: View {
-    let label: String, value: String
-    init(_ label: String, _ value: String) { self.label = label; self.value = value }
-    var body: some View { HStack { Text(label).foregroundColor(.secondary); Spacer(); Text(value).multilineTextAlignment(.trailing) }.font(.footnote) }
-}
-
 private struct ApplicationGridView: View {
     @ObservedObject var manager: EnvironmentManager
     let run: (LinuxApplication) -> Void
-    @State private var selectedRoot = LRRuntimeBridge.activeRootName()
     @State private var search = ""
     @State private var category = "All"
     @State private var favorites = Set<String>()
     @State private var recent = [String]()
-    private var environment: LinuxEnvironment? { manager.environments.first { $0.rootfsName == selectedRoot } }
+    /// Only the running distribution's applications can be listed and opened.
+    private var environment: LinuxEnvironment? { LRRuntimeBridge.isRunning() ? manager.environments.first(where: manager.active) : nil }
     private var available: [LinuxApplication] {
-        guard let environment, manager.active(environment) else { return [] }
+        guard let environment else { return [] }
         var seen = Set<String>()
         return (manager.graphical + environment.applications.filter { $0.displayMode == .application }).filter { seen.insert($0.launchKey).inserted }
     }
-    private var categories: [String] { ["All", "Favorites", "Recent"] + Set(available.flatMap { $0.categories ?? [] }).sorted() }
+    /// The menu categories people know; the many extra desktop-entry tags (GTK,
+    /// Qt, X-…) are left out. All, Favorites and Recent appear when they help.
+    private static let known: [(String, String)] = [("Network", "Internet"), ("Graphics", "Graphics"), ("AudioVideo", "Media"), ("Office", "Office"), ("Development", "Development"),
+                                                    ("Game", "Games"), ("Education", "Education"), ("Science", "Science"), ("Utility", "Utilities"), ("Settings", "Settings"), ("System", "System")]
+    private var categories: [String] {
+        let present = Set(available.flatMap { $0.categories ?? [] })
+        return ["All"] + (favorites.isEmpty ? [] : ["Favorites"]) + (recent.isEmpty ? [] : ["Recent"]) + Self.known.map(\.0).filter(present.contains)
+    }
+    private func title(_ category: String) -> String { Self.known.first { $0.0 == category }?.1 ?? category }
     private var filtered: [LinuxApplication] {
         available.filter { app in
             (category == "All" || category == "Favorites" && favorites.contains(app.launchKey) || category == "Recent" && recent.contains(app.launchKey) || (app.categories ?? []).contains(category)) &&
@@ -2353,7 +2380,7 @@ private struct ApplicationGridView: View {
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
     }
-    private var preferenceKey: String { "LinuxRunner.launcher." + selectedRoot }
+    private var preferenceKey: String { "LinuxRunner.launcher." + LRRuntimeBridge.activeRootName() }
     private func loadPreferences() {
         favorites = Set(UserDefaults.standard.stringArray(forKey: preferenceKey + ".favorites") ?? [])
         recent = UserDefaults.standard.stringArray(forKey: preferenceKey + ".recent") ?? []
@@ -2370,57 +2397,75 @@ private struct ApplicationGridView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Picker("Environment", selection: $selectedRoot) {
-                    ForEach(manager.environments) { Text($0.name).tag($0.rootfsName) }
-                }.pickerStyle(.menu)
-                HStack {
-                    Label(environment.map { manager.active($0) ? "Runtime running" : "Environment stopped" } ?? "No environment", systemImage: "display")
-                    Spacer()
-                    if manager.discovering { ProgressView() }
-                    Button { manager.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh Applications")
-                }.font(.caption).foregroundColor(.secondary)
-                if let environment, !manager.active(environment) {
-                    Text("Select this environment for the next launch, then reopen LinuxRunner. Its installed packages and files are preserved.").font(.callout)
-                    Button("Use on Next Launch") { LRRuntimeBridge.setNextRootName(environment.rootfsName) }
+            VStack(alignment: .leading, spacing: 16) {
+                if environment == nil {
+                    message("power", "Linux is not running", "Start Linux on the Home screen to see its applications.")
                 } else {
-                    Picker("Category", selection: $category) { ForEach(categories, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
-                    if filtered.isEmpty && !manager.discovering {
-                        Text(available.isEmpty ? "No graphical desktop entries found. Install an application through App Manager or create an advanced launcher." : "No applications match this filter.").foregroundColor(.secondary)
+                    if categories.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(categories, id: \.self) { item in
+                                    Button { withAnimation(.easeOut(duration: 0.15)) { category = item } } label: {
+                                        Text(title(item)).font(.subheadline.weight(.medium)).foregroundColor(category == item ? LR.onAccent : .primary)
+                                            .padding(.horizontal, 14).padding(.vertical, 8)
+                                            .background(Capsule().fill(category == item ? Color.accentColor : LR.surface))
+                                    }.buttonStyle(.plain).accessibilityAddTraits(category == item ? .isSelected : [])
+                                }
+                            }.padding(.horizontal, 20)
+                        }.padding(.horizontal, -20)
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 14) {
+                    if filtered.isEmpty {
+                        if manager.discovering { ProgressView("Looking for applications…").frame(maxWidth: .infinity).padding(.vertical, 60) }
+                        else if available.isEmpty { message("square.grid.2x2", "No desktop applications yet", "Install one from the App Store, or make a launcher for a command.") }
+                        else { message("magnifyingglass", "Nothing found", "No application matches.") }
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
                         ForEach(filtered, id: \.launchKey) { app in
-                            Button { launch(app) } label: {
-                                VStack(spacing: 12) {
-                                    if let image = manager.applicationIcons[app.launchKey] {
-                                        Image(uiImage: image).resizable().scaledToFit().frame(width: 48, height: 48)
-                                    } else {
-                                        Image(systemName: "app.fill").font(.system(size: 38)).frame(width: 48, height: 48).foregroundColor(.accentColor)
-                                    }
-                                    Text(app.name).font(.headline).foregroundColor(.primary).lineLimit(2)
-                                    Text(app.genericName ?? "Linux application").font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                    if favorites.contains(app.launchKey) { Image(systemName: "star.fill").font(.caption).foregroundColor(.yellow) }
-                                }.frame(maxWidth: .infinity, minHeight: 142).padding(12)
-                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
-                            }.buttonStyle(.plain).accessibilityIdentifier("launch-" + app.name)
+                            Button { launch(app) } label: { tile(app) }
+                                .buttonStyle(HomeTileStyle()).accessibilityIdentifier("launch-" + app.name)
                                 .contextMenu {
-                                    Button("Launch") { launch(app) }
-                                    Button(favorites.contains(app.launchKey) ? "Remove Favorite" : "Add Favorite") { favorite(app) }
-                                    Text(app.command)
+                                    Button { launch(app) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
+                                    Button { favorite(app) } label: { favorites.contains(app.launchKey) ? Label("Remove from Favorites", systemImage: "star.slash") : Label("Add to Favorites", systemImage: "star") }
                                 }
                         }
                     }
-                    Text("Discovery identifies installed launchers; it does not certify application compatibility. Applications launch into the shared desktop. Returning to LinuxRunner retains its windows; Stop Desktop ends the owned session.").font(.footnote).foregroundColor(.secondary)
+                    if !available.isEmpty { Text("Applications open in the shared desktop and keep running until you stop it.").font(.footnote).foregroundColor(.secondary) }
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
+        }.background(LR.background.ignoresSafeArea())
+            .navigationTitle("Applications").searchable(text: $search, prompt: "Search applications")
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { manager.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh Applications")
                     if let environment {
-                        NavigationLink("App Manager", destination: PackageView(environment: environment, manager: manager, run: run))
-                        NavigationLink("Advanced Command Launcher", destination: LauncherEditor { manager.add(application: $0, to: environment) })
+                        NavigationLink(destination: LauncherEditor { manager.add(application: $0, to: environment) }) { Image(systemName: "plus") }.accessibilityLabel("New Launcher")
                     }
                 }
-            }.padding()
-        }.background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Applications").searchable(text: $search, prompt: "Search installed applications")
+            }
             .onAppear { loadPreferences(); manager.refresh() }
-            .onChange(of: selectedRoot) { _ in category = "All"; loadPreferences(); manager.refresh() }
+    }
+    private func tile(_ app: LinuxApplication) -> some View {
+        VStack(spacing: 8) {
+            Group {
+                if let image = manager.applicationIcons[app.launchKey] { Image(uiImage: image).resizable().scaledToFit() }
+                else { Image(systemName: "app.fill").font(.system(size: 36)).foregroundColor(.accentColor) }
+            }.frame(width: 48, height: 48)
+            Text(app.name).font(.caption.weight(.medium)).foregroundColor(.primary).lineLimit(2).multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6).padding(.top, 14).padding(.bottom, 8).frame(maxWidth: .infinity, minHeight: 112)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
+        .overlay(alignment: .topTrailing) {
+            if favorites.contains(app.launchKey) { Image(systemName: "star.fill").font(.caption2).foregroundColor(.lrWarning).padding(8) }
+        }
+        .contentShape(Rectangle())
+    }
+    private func message(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 38)).foregroundColor(.secondary)
+            Text(title).font(.title3.weight(.semibold))
+            Text(detail).font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(.vertical, 60)
     }
 }
 
@@ -2451,75 +2496,104 @@ private struct DesktopControlSettings: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if name == "start", let openDesktop { openDesktop() } else { controller?.performDesktopAction(name) } }
     }
     private func refresh() { state = handle.controller?.desktopControlState() as? [String: Any] ?? [:]; health = LRRuntimeBridge.healthSummary() as? [String: Any] ?? [:]; sharedCapture = LRRuntimeBridge.desktopSharedImagesEnabled() }
-    private func value(_ key: String) -> String { state[key] as? String ?? "Not available" }
+    private func value(_ key: String) -> String { state[key] as? String ?? "—" }
+    private var desktopTitle: String {
+        let id = state["desktopEnvironment"] as? String ?? ""
+        return DesktopCatalog.options.first { $0.id == id }?.title ?? (id.isEmpty || id == "Not reported" ? "Starting" : id)
+    }
+    private let distribution = EnvironmentCatalog.activeName()
+    private static var temperature: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "Normal"
+        case .fair: return "Warm"
+        case .serious: return "Hot, iOS slows the device"
+        case .critical: return "Too hot"
+        @unknown default: return "—"
+        }
+    }
+    private func viewButton(_ title: String, _ symbol: String, _ name: String) -> some View {
+        Button { action(name) } label: {
+            VStack(spacing: 4) { Image(systemName: symbol); Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8) }.frame(maxWidth: .infinity, minHeight: 40)
+        }
+    }
+    private func speed(_ title: String, _ value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack { Text(title); Spacer(); Text("\(value.wrappedValue, specifier: "%.2g")×").foregroundColor(.secondary).font(.body.monospacedDigit()) }
+            Slider(value: value, in: 0.25...4, step: 0.25).accessibilityLabel(title)
+        }
+    }
     private var alive: Bool { state["alive"] as? Bool == true }
     var body: some View {
         NavigationView {
-            Form {
+            LRForm {
                 Section("Status") {
-                    LabeledContentRow("Session", value: value("state"))
-                    LabeledContentRow("Host thermal state", value: health["host_thermal_state"] as? String ?? "Not reported")
-                    LabeledContentRow("Distribution", value: LRRuntimeBridge.activeEnvironmentIsArch() ? "Arch Linux ARM" : LRRuntimeBridge.activeEnvironmentIsKali() ? "Kali Linux ARM64" : LRRuntimeBridge.activeEnvironmentIsUbuntu() ? "Ubuntu ARM64" : LRRuntimeBridge.activeEnvironmentIsDebian() ? "Debian ARM64" : LRRuntimeBridge.activeEnvironmentIsFedora() ? "Fedora ARM64" : "Alpine ARM64")
-                    LabeledContentRow("Desktop", value: value("desktopEnvironment"))
-                    LabeledContentRow("Linux user", value: value("user"))
-                    LabeledContentRow("Display server", value: value("displayServer"))
-                    if health["memory_measured"] as? Bool == true, let bytes = health["host_resident_bytes"] as? NSNumber {
-                        LabeledContentRow("App memory", value: ByteCountFormatter.string(fromByteCount: bytes.int64Value, countStyle: .memory))
-                        Text("Host app resident memory, including the interpreter and guest workloads.").font(.caption).foregroundColor(.secondary)
+                    LabeledContentRow("Desktop", value: alive ? desktopTitle : "Off")
+                    if alive { LabeledContentRow("Session", value: value("state")) }
+                    LabeledContentRow("Distribution", value: distribution)
+                    if alive {
+                        LabeledContentRow("Linux user", value: value("user"))
+                        LabeledContentRow("Resolution", value: value("framebuffer"))
                     }
+                    if let bytes = health["host_resident_bytes"] as? NSNumber, health["memory_measured"] as? Bool == true {
+                        LabeledContentRow("App memory", value: ByteCountFormatter.string(fromByteCount: bytes.int64Value, countStyle: .memory))
+                    }
+                    LabeledContentRow("Temperature", value: Self.temperature)
                 }
-                Section("Display") {
-                    LabeledContentRow("Received framebuffer", value: value("framebuffer"))
-                    NavigationLink("Resolution & Viewer Preferences", destination: DesktopPreferencesView())
-                    Toggle("Shared Image Capture", isOn: Binding(get: { sharedCapture }, set: { value in
+                Section {
+                    Button(alive ? "Reconnect" : "Start Desktop") { action("start") }.disabled(!LRRuntimeBridge.isRunning())
+                    Button("Restart Desktop…") { pending = "restart" }.disabled(!alive)
+                    Button("Stop Desktop…", role: .destructive) { pending = "stop" }.disabled(!alive)
+                }
+                Section {
+                    HStack(spacing: 10) {
+                        viewButton("Fit", "arrow.down.right.and.arrow.up.left", "fit"); viewButton("Actual Size", "1.magnifyingglass", "actual"); viewButton("Full Screen", "arrow.up.left.and.arrow.down.right", "fullscreen")
+                    }.buttonStyle(.lrSecondary).disabled(!alive)
+                    NavigationLink("Resolution & Gestures", destination: DesktopPreferencesView())
+                    NavigationLink("Graphics", destination: GraphicsSettingsView())
+                    NavigationLink("Desktop Environment", destination: DesktopEnvironmentView())
+                } header: { Text("Display") }
+                Section {
+                    Toggle("Use a Connected Display", isOn: $externalOutput)
+                    LabeledContentRow("Display", value: state["externalConnected"] as? Bool == true ? "Connected" : "Not connected")
+                    Button("Connect with AirPlay…") { action("wireless") }
+                    Button(state["touchpad"] as? Bool == true ? "Show Desktop on This Device" : state["trackpadRequested"] as? Bool == true ? "Cancel Trackpad Connection" : "Use This Device as Trackpad") { action("touchpad") }
+                } header: { Text("External Display") } footer: {
+                    if state["trackpadReady"] as? Bool != true { Text("The trackpad opens once a separate display shows the desktop.") }
+                }
+                Section {
+                    Toggle("Touchpad Below the Desktop", isOn: $portraitTouchpad)
+                    speed("Touchpad Speed", $touchpadGain)
+                    speed("Mouse Speed", $mouseGain)
+                    speed("Scrolling Speed", $scrollGain)
+                    Button("Paste Clipboard into Linux") { action("clipboard") }.disabled(!alive)
+                    NavigationLink("Terminal & Keyboard", destination: TerminalSettingsView())
+                } header: { Text("Input") } footer: {
+                    Text("The touchpad fills the space under the desktop in portrait: slide to move, tap to click, hold and slide to drag, two fingers to scroll or right-click.")
+                }
+                Section { NavigationLink("File Sharing", destination: DesktopFileSharingDestination()) }
+                Section {
+                    Toggle("Fast Image Transfer", isOn: Binding(get: { sharedCapture }, set: { value in
                         UserDefaults.standard.set(value, forKey: "LinuxRunnerGUISharedImages")
                         sharedCapture = value
                     }))
-                    Text("Applies after restarting the desktop. Turn off to use socket capture. If shared capture is unavailable, socket capture is used automatically.").font(.caption).foregroundColor(.secondary)
-                    HStack { Button("Fit", action: { action("fit") }); Spacer(); Button("Actual Size", action: { action("actual") }); Spacer(); Button("Full Screen", action: { action("fullscreen") }) }
-                    Toggle("External Desktop Output", isOn: $externalOutput)
-                    LabeledContentRow("External scene", value: state["externalConnected"] as? Bool == true ? "Connected" : "Not connected")
-                    if let maximum = state["screenMaximumRefresh"] as? Int, maximum > 0 { Text("iOS screen capability: up to \(maximum) Hz. This is not measured Linux frame rate.").font(.caption).foregroundColor(.secondary) }
-                    if let modes = state["screenModes"] as? [String], !modes.isEmpty { DisclosureGroup("iOS Screen Modes · Read Only") { ForEach(modes, id: \.self) { Text($0).font(.caption) }; Text("Host screen capabilities; these are not additional guest resolution or refresh-rate controls.").font(.caption).foregroundColor(.secondary) } }
-                    Button("Wireless Display (AirPlay)…") { action("wireless") }
-                    Text("Fit preserves aspect ratio. Guest resolution applies at the next desktop start; the current Xvfb session is retained while changing viewer scaling.").font(.caption).foregroundColor(.secondary)
-                }
-                Section("Input") {
-                    Button(state["touchpad"] as? Bool == true ? "Show Desktop on This Device" : state["trackpadRequested"] as? Bool == true ? "Cancel Trackpad Connection" : "Use iPhone as Trackpad") { action("touchpad") }
-                    if state["trackpadReady"] as? Bool != true { Text("Enables external output and opens trackpad controls when a separate display and desktop frame are available.").font(.caption).foregroundColor(.secondary) }
-                    Toggle("Touchpad below the desktop in portrait", isOn: $portraitTouchpad)
-                    Text("Uses the space under the desktop on iPhone in portrait. It hides while the keyboard is open; landscape and external displays are unchanged.").font(.caption).foregroundColor(.secondary)
-                    Text("Touchpad sensitivity: \(touchpadGain, specifier: "%.2g")×").font(.caption)
-                    Slider(value: $touchpadGain, in: 0.25...4, step: 0.25).accessibilityLabel("Touchpad sensitivity")
-                    Text("Mouse sensitivity: \(mouseGain, specifier: "%.2g")×").font(.caption)
-                    Slider(value: $mouseGain, in: 0.25...4, step: 0.25).accessibilityLabel("Mouse sensitivity")
-                    Text("Scrolling sensitivity: \(scrollGain, specifier: "%.2g")×").font(.caption)
-                    Slider(value: $scrollGain, in: 0.25...4, step: 0.25).accessibilityLabel("Scrolling sensitivity")
-                    NavigationLink("Keyboard & Terminal", destination: TerminalSettingsView())
-                    Button("Paste Clipboard Text") { action("clipboard") }
-                    Text("Slide to move, tap to click, hold and slide to drag; two fingers scroll or tap for right click in touchpad mode. Clipboard text is sent only when requested.").font(.caption).foregroundColor(.secondary)
-                }
-                Section("Desktop Session") {
-                    Button(alive ? "Reconnect Viewer" : "Start Desktop") { action("start") }.disabled(!LRRuntimeBridge.isRunning())
-                    Button("Restart Desktop") { pending = "restart" }.disabled(!alive)
-                    Button("Stop Desktop", role: .destructive) { pending = "stop" }.disabled(!alive)
-                    NavigationLink("Desktop Environment", destination: DesktopEnvironmentView())
-                    Button("Install / Repair Desktop Components") { action("install") }.disabled(LRRuntimeBridge.installationRunning())
+                    Button("Install or Repair Desktop Components") { action("install") }.disabled(LRRuntimeBridge.installationRunning())
                     NavigationLink("Desktop Logs", destination: DesktopLogsContent())
-                }
-                Section { NavigationLink("File Sharing", destination: DesktopFileSharingDestination()) }
-                Section("Advanced") {
-                    LabeledContentRow("Presentation", value: value("presenter"))
-                    NavigationLink("Guest Graphics Backend", destination: GraphicsSettingsView())
-                    Text(value("statusDetail")).font(.caption).textSelection(.enabled)
-                    Text("Changing the viewer does not replace X11 or create another Linux session. No GPU utilization or wireless performance is inferred from connection state.").font(.caption).foregroundColor(.secondary)
+                    DisclosureGroup("Technical Details") {
+                        LabeledContentRow("Display server", value: value("displayServer"))
+                        LabeledContentRow("Drawn with", value: value("presenter"))
+                        if let maximum = state["screenMaximumRefresh"] as? Int, maximum > 0 { LabeledContentRow("Screen refresh rate", value: "up to \(maximum) Hz") }
+                        if let modes = state["screenModes"] as? [String], !modes.isEmpty { LabeledContentRow("Screen modes", value: modes.joined(separator: "\n")) }
+                        if let detail = state["statusDetail"] as? String, !detail.isEmpty { Text(detail).font(.caption).foregroundColor(.secondary).textSelection(.enabled) }
+                    }
+                } header: { Text("Advanced") } footer: {
+                    Text("Fast Image Transfer applies at the next desktop start. Turn it off only if the picture is wrong.")
                 }
             }.navigationTitle("Desktop Settings").toolbar { Button("Done") { dismiss() } }
         }.navigationViewStyle(.stack).onAppear(perform: refresh).onReceive(tick) { _ in refresh() }
             .alert("\(pending == "restart" ? "Restart" : "Stop") Desktop?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
                 Button("Cancel", role: .cancel) { pending = nil }
-                Button("Continue", role: .destructive) { let operation = pending; pending = nil; if let operation { action(operation) } }
-            } message: { Text("Save documents first. This closes applications in this desktop. Linux files and other terminal sessions are retained.") }
+                Button(pending == "restart" ? "Restart" : "Stop", role: .destructive) { let operation = pending; pending = nil; if let operation { action(operation) } }
+            } message: { Text("Save your documents first. All apps in this desktop close; files and terminals stay.") }
     }
 }
 private struct LabeledContentRow: View {
@@ -2550,40 +2624,42 @@ private struct DesktopLogsContent: View {
     }
     private func timestamp(_ entry: [String: Any]) -> String {
         let seconds = (entry["timestamp"] as? NSNumber)?.doubleValue ?? 0
-        guard seconds > 0 else { return "Time unavailable" }
+        guard seconds > 0 else { return "" }
         let time = Date(timeIntervalSince1970: seconds).formatted(date: .omitted, time: .standard)
-        return entry["file_time"] as? Bool == true ? "File updated " + time : time
+        return entry["file_time"] as? Bool == true ? "File of " + time : time
     }
-    private var copiedText: String { filtered.map { "\(timestamp($0)) · \($0["level"] ?? "") · \($0["category"] ?? "")\n\($0["message"] ?? "")" }.joined(separator: "\n\n") }
+    private func heading(_ entry: [String: Any]) -> String {
+        [timestamp(entry), entry["level"] as? String ?? "", entry["category"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    private var copiedText: String { filtered.map { "\(heading($0))\n\($0["message"] as? String ?? "")" }.joined(separator: "\n\n") }
     var body: some View {
-        List {
+        LRList {
             Section("Filters") {
                 Picker("Component", selection: $component) { Text("All").tag("All"); ForEach(Array(Set(entries.compactMap { $0["category"] as? String })).sorted(), id: \.self) { Text($0).tag($0) } }
                 Picker("Severity", selection: $severity) { Text("All").tag("All"); ForEach(["ERROR", "WARNING", "INFO", "DEBUG", "TRACE"], id: \.self) { Text($0).tag($0) } }
-                if loading { ProgressView("Reading bounded diagnostic tails…") }
-                Text("Application output is filtered and redacted. Log-tail timestamps are file modification times, not invented per-line event times.").font(.caption).foregroundColor(.secondary)
+                if loading { HStack(spacing: 10) { ProgressView(); Text("Reading logs…").foregroundColor(.secondary) } }
             }
-            Section("Desktop Diagnostics") {
+            Section("Entries") {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { _, entry in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(timestamp(entry)) · \(entry["level"] ?? "") · \(entry["category"] ?? "")").font(.caption).foregroundColor(.secondary)
+                        Text(heading(entry)).font(.caption).foregroundColor(.secondary)
                         Text(entry["message"] as? String ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     }
                 }
-                if !loading && filtered.isEmpty { Text("No matching diagnostic records. Start the desktop or refresh after a failure.").foregroundColor(.secondary) }
+                if !loading && filtered.isEmpty { Text("Nothing here yet. Start the desktop, or refresh after a problem.").foregroundColor(.secondary) }
             }
             Section("Share") {
-                Button("Copy Filtered Logs") { UIPasteboard.general.string = copiedText }
-                Button("Export Diagnostic Bundle") {
+                Button("Copy Shown Entries") { UIPasteboard.general.string = copiedText }
+                Button("Export Report…") {
                     Task.detached {
                         do { let url = try LRRuntimeBridge.exportFullDiagnosticBundle(); await MainActor.run { share = ExportItem(url: url) } }
                         catch { await MainActor.run { failure = error.localizedDescription } }
                     }
                 }
-                if let failure { Text(failure).foregroundColor(.orange) }
+                if let failure { Text(failure).foregroundColor(.lrWarning) }
             }
-        }.navigationTitle("Desktop Logs").searchable(text: $search, prompt: "Search diagnostic messages")
-            .toolbar { Button("Refresh", action: refresh) }.onAppear(perform: refresh)
+        }.navigationTitle("Desktop Logs").searchable(text: $search, prompt: "Search logs")
+            .toolbar { Button(action: refresh) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh") }.onAppear(perform: refresh)
             .sheet(item: $share) { ShareView(item: $0) }
     }
 }
@@ -2597,21 +2673,27 @@ private struct DesktopPreferencesView: View {
     @AppStorage("LinuxRunnerDesktop.autoFullscreen") private var autoFullscreen = true
     @State private var metalPresentation = false
     private var key: String { "LinuxRunnerDesktop.resolution." + LRRuntimeBridge.activeRootName() }
-    var body: some View { Form {
-        Section("Next Desktop Start") {
+    private func gesture(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundColor(.accentColor).frame(width: 26)
+            Text(title); Spacer(minLength: 12)
+            Text(detail).foregroundColor(.secondary).multilineTextAlignment(.trailing)
+        }
+    }
+    var body: some View { LRForm {
+        Section {
             Picker("Resolution", selection: $resolution) { Text("640 × 480").tag(0); Text("800 × 600").tag(1); Text("1024 × 768").tag(2); Text("960 × 540 · Wide").tag(3); Text("Fit Screen").tag(4) }
-            Toggle("Immersive Landscape", isOn: $autoFullscreen)
-            Text("Applies after saving documents and stopping the current desktop. The existing session is not resized or interrupted.").font(.caption)
+            Toggle("Full Screen in Landscape", isOn: $autoFullscreen)
+        } header: { Text("Display") } footer: { Text("A new resolution applies the next time the desktop starts.") }
+        Section("Gestures") {
+            gesture("hand.tap", "Tap", "Click")
+            gesture("hand.point.up.left", "Long press", "Right-click")
+            gesture("arrow.up.left.and.arrow.down.right", "Pinch", "Zoom")
+            gesture("hand.draw", "Two fingers", "Scroll, or move the picture while zoomed")
         }
-        Section("Interaction") {
-            Text("Landscape uses the available display while preserving aspect ratio. Pinch to zoom; two fingers pan while zoomed, or scroll while fitted. Long press provides right click.")
-            Text("Desktop Settings provides Fit, Actual Size and Full Screen. Use the restore button to bring controls back.")
-        }
-        Section("Framebuffer Presentation") {
-            Toggle("Metal Presentation · Experimental", isOn: $metalPresentation)
-            Text("Applies when reopening the viewer. Presents received display updates through Metal, with Core Graphics fallback. Enabled by default for SteamOS on iPad when the Linux Metal GPU is active. The Linux GPU and execution engine are selected separately in Settings › Graphics.").font(.caption)
-        }
-        Section("Execution") { Text("ARM64 interpreter; JIT is not required. The renderer for Linux applications is chosen in Settings › Graphics.").font(.caption) }
+        Section {
+            Toggle("Draw with Metal", isOn: $metalPresentation)
+        } header: { Text("Experimental") } footer: { Text("Shows the desktop picture through the GPU. Applies when the desktop is opened again.") }
     }.navigationTitle("Display & Gestures").onAppear { resolution = LRRuntimeBridge.desktopResolutionIndex(); metalPresentation = LRRuntimeBridge.desktopMetalPresentationEnabled() }.onChange(of: resolution) { UserDefaults.standard.set($0, forKey: key) }.onChange(of: metalPresentation) { UserDefaults.standard.set($0, forKey: "LinuxRunnerDesktop.metalPresentation") } }
 }
 /// Graphics renderer for Linux applications, plus live evidence of what actually ran on the GPU.
@@ -2620,7 +2702,7 @@ private struct DesktopPreferencesView: View {
 // remembered with a bookmark; only folders picked here are reachable.
 // Public host information only: no SSID entitlement, scan, probe or namespace.
 @MainActor private final class HostNetworkStatus: ObservableObject {
-    @Published var status = "Waiting for system path"
+    @Published var status = "Checking…"
     @Published var connection = "Unknown"
     @Published var details = ""
     @Published var addresses: [String] = []
@@ -2635,11 +2717,11 @@ private struct DesktopPreferencesView: View {
             let names: [(NWInterface.InterfaceType, String)] = [(.wifi,"Wi-Fi"),(.cellular,"Cellular"),(.wiredEthernet,"Ethernet"),(.loopback,"Loopback"),(.other,"Other / VPN")]
             let used = names.filter { path.usesInterfaceType($0.0) }.map { $0.1 }.joined(separator: ", ")
             let state = path.status == .satisfied ? "Available" : path.status == .requiresConnection ? "Connection required" : "Unavailable"
-            let interfaces = path.availableInterfaces.map { interface in "\(interface.name) · index \(interface.index) · \(names.first(where: { $0.0 == interface.type })?.1 ?? "Other")" }.sorted()
+            let interfaces = path.availableInterfaces.map { interface in "\(interface.name) · \(names.first(where: { $0.0 == interface.type })?.1 ?? "Other")" }.sorted()
             let details = "IPv4: \(path.supportsIPv4 ? "yes" : "no") · IPv6: \(path.supportsIPv6 ? "yes" : "no") · DNS: \(path.supportsDNS ? "yes" : "no")" + (path.isExpensive ? " · Metered" : "") + (path.isConstrained ? " · Low Data Mode" : "")
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.monitor != nil, self.generation == generation else { return }
-                self.status = state; self.connection = used.isEmpty ? "No selected interface" : used
+                self.status = state; self.connection = used.isEmpty ? "None" : used
                 self.details = details; self.availableInterfaces = interfaces; self.refreshAddresses()
             }
         }
@@ -2650,7 +2732,7 @@ private struct DesktopPreferencesView: View {
     deinit { monitor?.cancel() }
     func refreshAddresses() {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { addresses = ["Interface snapshot unavailable"]; return }
+        guard getifaddrs(&list) == 0 else { addresses = ["Not available"]; return }
         defer { freeifaddrs(list) }
         var result = Set<String>(), cursor = list
         while let entry = cursor {
@@ -2668,24 +2750,24 @@ private struct DesktopPreferencesView: View {
 private struct NetworkDiagnosticsView: View {
     @StateObject private var network = HostNetworkStatus()
     var body: some View {
-        List {
+        LRList {
             Section {
-                HStack { Text("System path"); Spacer(); Text(network.status).foregroundStyle(.secondary) }
-                HStack { Text("Connection"); Spacer(); Text(network.connection).foregroundStyle(.secondary) }
-                Text(network.details).font(.caption)
-            } header: { Text("iOS Network Path") } footer: { Text("Path availability is not a test of a particular server or of local-network permission. Changes are reported by iOS while this screen is open.") }
+                LabeledContentRow("Internet", value: network.status)
+                LabeledContentRow("Through", value: network.connection)
+                if !network.details.isEmpty { Text(network.details).font(.caption).foregroundColor(.secondary) }
+            } header: { Text("Connection") } footer: { Text("Linux uses this device's own connection, including a VPN or an Ethernet adapter.") }
             Section {
-                ForEach(network.addresses, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
-                Button("Refresh Addresses", action: network.refreshAddresses)
-            } header: { Text("Host Interface Addresses") } footer: { Text("These are real host addresses, shared with iOS and other apps; LinuxRunner has no separate network namespace. Review addresses before sharing a screenshot. No network requests are sent by this screen.") }
-            Section("Interfaces Available to iOS") {
-                ForEach(network.availableInterfaces, id: \.self) { Text($0).font(.caption.monospaced()) }
-                Text("An Ethernet adapter recognized by iOS can carry LinuxRunner connections through the host route. This list does not identify its USB chipset or grant Linux direct adapter ownership. The active connection type appears above.").font(.caption).foregroundColor(.secondary)
+                ForEach(network.addresses, id: \.self) { Text($0).font(.callout.monospaced()).textSelection(.enabled) }
+                Button("Refresh", action: network.refreshAddresses)
+            } header: { Text("Addresses") } footer: { Text("Shared with iOS and other apps. Hide them before you share a screenshot.") }
+            Section("Interfaces") {
+                ForEach(network.availableInterfaces, id: \.self) { Text($0).font(.callout) }
+                if network.availableInterfaces.isEmpty { Text("None").foregroundColor(.secondary) }
             }
             Section {
-                Text("Linux TCP and UDP sockets use host sockets. Linux interface queries expose a read-only compatibility view. Host routing and local-network permission remain controlled by iOS.")
-                Text("Nearby Wi-Fi scanning and raw interface control are unavailable through ordinary public iOS APIs. This screen does not request location access or a Wi-Fi entitlement.")
-            } header: { Text("Capabilities") }
+                Text("iOS does not let apps scan for Wi-Fi networks or control network hardware directly, so tools that need this do not work in Linux.")
+                    .font(.footnote).foregroundColor(.secondary)
+            } header: { Text("Limits") }
         }.navigationTitle("Network").onAppear { network.start() }.onDisappear { network.stop() }
     }
 }
@@ -2709,18 +2791,18 @@ private struct DevicesView: View {
                 HStack {
                     LRIconTile(symbol: row.symbol, tint: row.works ? .primary : .secondary, size: 34)
                     Spacer()
-                    if row.connected { Circle().fill(Color.green).frame(width: 8, height: 8) }
+                    if row.connected { Circle().fill(LR.good).frame(width: 8, height: 8) }
                 }
                 Text(row.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(2).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    LRStatusPill(text: row.works ? "Works" : "Not yet", color: row.works ? .green : .secondary)
+                    LRStatusPill(text: row.works ? "Works" : "Not yet", color: row.works ? .lrGood : .secondary)
                     Text(row.detected).font(.caption2).foregroundColor(.secondary).lineLimit(1)
                 }
             }
             .padding(12).frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
         }.buttonStyle(HomeTileStyle())
     }
     var body: some View {
@@ -2760,10 +2842,10 @@ private struct DevicesView: View {
                 }
 
                 LRCard(title: "External Display", symbol: "tv") {
-                    Toggle("Show the desktop on a connected display", isOn: $externalOutput).font(.subheadline)
+                    Toggle("Use a Connected Display", isOn: $externalOutput).font(.subheadline)
                     Button { wirelessHelp = true } label: { Label("Connect with AirPlay", systemImage: "airplayvideo") }.font(.subheadline.weight(.semibold))
                     LRMoreInfo {
-                        Text("A USB-C or AirPlay display shows the desktop in its own window while input stays on this device. Choose Desktop → Use This Device as Touchpad for a separate display; mirroring alone shows the same screen on both.")
+                        Text("A USB-C or AirPlay display shows the desktop in its own window while input stays on this device. Choose Desktop → Use This Device as Trackpad for a separate display; mirroring alone shows the same screen on both.")
                         Text("Resolution is chosen when a desktop starts: restart it with Fit Screen for a new monitor. Software rendering is limited to 1600 × 1200.")
                         Text("Linux cannot control raw USB devices; devices iOS supports work through the interfaces above.")
                     }
@@ -2771,7 +2853,7 @@ private struct DevicesView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: refresh).onReceive(timer) { _ in refresh() }
         .alert(selected?.name ?? "", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
@@ -2780,7 +2862,7 @@ private struct DevicesView: View {
         .alert("Wireless Linux Desktop", isPresented: $wirelessHelp) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text("Connect to the same Wi-Fi as an AirPlay-compatible TV, Apple TV or Mac. Open iOS Control Center → Screen Mirroring and choose it. Then open the Linux desktop. A separate display uses External Desktop Output; otherwise choose Desktop → Wireless Display → Use Full-Screen Desktop. Receiver compatibility varies. Miracast-only receivers are not supported.")
+            Text("Join the same Wi-Fi as the Apple TV, AirPlay TV or Mac. In Control Center, tap Screen Mirroring and choose it, then open the Linux desktop. If it only mirrors this screen, choose Desktop → Wireless Display → Use Full-Screen Desktop. Miracast receivers do not work.")
         }
     }
     private var inputLines: [String] {
@@ -2844,7 +2926,7 @@ private struct NoticesView: View {
     }
     var body: some View {
         NavigationView {
-            List {
+            LRList {
                 Section { ForEach(components, id: \.0) { item in VStack(alignment: .leading, spacing: 4) { Text(item.0).font(.headline); Text(item.1).font(.footnote).foregroundStyle(.secondary) } } }
                 ForEach(bundled, id: \.0) { item in Section(item.0) { Text(item.1).font(.caption.monospaced()).textSelection(.enabled) } }
             }
@@ -2867,7 +2949,7 @@ private struct TerminalSettingsView: View {
     @State private var hideExtraKeys = false
     @AppStorage("LinuxRunnerTerminal.sharpness") private var sharpness = "sharp"
     var body: some View {
-        Form {
+        LRForm {
             Section {
                 Picker("Text Sharpness", selection: $sharpness) { Text("Sharp").tag("sharp"); Text("Balanced").tag("balanced"); Text("Battery Saver").tag("battery") }
                     // Re-sending a preference makes open terminals apply the new density now.
@@ -2905,7 +2987,7 @@ private struct AudioSettingsView: View {
     @State private var audio: [String: Any] = [:]
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     var body: some View {
-        List {
+        LRList {
             Section {
                 Toggle("Linux Sound", isOn: $enabled)
             } footer: { Text("Plays sound from Linux programs (browsers, media players, games) through the iPhone, mixed with other apps. Applies to the next desktop or app session. Sound stops while LinuxRunner is in the background.") }
@@ -2916,7 +2998,7 @@ private struct AudioSettingsView: View {
                     valueRow("Dropped to keep latency low", value: String(format: "%.1f s", Double(audio["dropped_ms"] as? Int ?? 0) / 1000))
                     valueRow("Underruns", value: "\(audio["underruns"] as? Int ?? 0)")
                 }
-                if let error = audio["last_error"] as? String, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.orange) }
+                if let error = audio["last_error"] as? String, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.lrWarning) }
             }
             Section("Microphone") { Text("Not available yet: Linux programs cannot record from the iPhone microphone in this version.").font(.footnote).foregroundStyle(.secondary) }
         }
@@ -2925,54 +3007,6 @@ private struct AudioSettingsView: View {
     }
     private func valueRow(_ title: String, value: String) -> some View { HStack { Text(title); Spacer(); Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing) } }
     private func refresh() { audio = LRRuntimeBridge.desktopSessionSummary()["audio"] as? [String: Any] ?? [:] }
-}
-
-private struct SharedFoldersView: View {
-    @State private var folders: [[String: String]] = LRRuntimeBridge.sharedFolders()
-    @State private var picking = false
-    @State private var message: String?
-    @State private var pendingRemoval: [String: String]?
-    @State private var checks: [String: String] = [:]
-    @State private var checking: String?
-    var body: some View {
-        List {
-            Section {
-                Button { picking = true } label: { Label("Add Folder…", systemImage: "folder.badge.plus") }.disabled(!LRRuntimeBridge.isRunning())
-                if !LRRuntimeBridge.isRunning() { Text("Start the Linux runtime to add folders.").font(.footnote).foregroundStyle(.secondary) }
-            } footer: { Text("Linux programs see each folder at the path shown, with read and write access where Files allows it. New files there belong to the default Linux user. Removing a folder here only removes the link; the files stay where they are.") }
-            Section("Shared Folders") {
-                if folders.isEmpty { Text("No folders shared yet.").foregroundStyle(.secondary) }
-                ForEach(folders, id: \.self) { folder in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack { Image(systemName: folder["available"] == "yes" ? "folder.fill" : "exclamationmark.triangle.fill").foregroundStyle(folder["available"] == "yes" ? Color.accentColor : Color.orange); Text(folder["displayName"] ?? folder["name"] ?? "") }
-                        Text(folder["mountPoint"] ?? "").font(.caption.monospaced()).textSelection(.enabled)
-                        if folder["available"] != "yes" { Text("Unavailable: the folder was moved, its drive is disconnected, or access was revoked. Reconnect it, or remove and add it again.").font(.caption).foregroundStyle(.orange) }
-                        if let result = checks[folder["name"] ?? ""] { Text(result).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                        Button(checking == folder["name"] ? "Checking…" : "Check Access") {
-                            let name = folder["name"] ?? ""; checking = name
-                            LRRuntimeBridge.checkSharedFolder(name) { summary in checks[name] = summary; checking = nil }
-                        }.font(.caption).buttonStyle(.borderless).disabled(checking != nil || !LRRuntimeBridge.isRunning())
-                    }.swipeActions { Button("Remove", role: .destructive) { pendingRemoval = folder } }
-                }
-            }
-            if let message { Section { Text(message).font(.footnote) } }
-        }
-        .navigationTitle("Shared Folders")
-        .onAppear { folders = LRRuntimeBridge.sharedFolders() }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                do { try LRRuntimeBridge.addSharedFolder(url); folders = LRRuntimeBridge.sharedFolders(); message = "Shared at " + (folders.first { $0["path"] == url.path }?["mountPoint"] ?? "/mnt") + "." }
-                catch { message = error.localizedDescription }
-            case .failure(let error): message = error.localizedDescription
-            }
-        }
-        .alert("Remove Shared Folder?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
-            Button("Cancel", role: .cancel) { pendingRemoval = nil }
-            Button("Remove", role: .destructive) { if let name = pendingRemoval?["name"] { LRRuntimeBridge.removeSharedFolder(name) }; pendingRemoval = nil; folders = LRRuntimeBridge.sharedFolders() }
-        } message: { Text("Linux programs lose access to \(pendingRemoval?["mountPoint"] ?? "this folder"). The files themselves are not deleted.") }
-    }
 }
 
 private struct DesktopEnvironmentView: View {
@@ -3014,13 +3048,13 @@ private struct DesktopEnvironmentView: View {
                     Button { install(DesktopCatalog.option("wayfire")) } label: {
                         Label(installing == "wayfire" ? "Installing…" : "Install Wayfire display components", systemImage: "display.and.arrow.down")
                             .frame(maxWidth: .infinity).padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.surface))
                     }.disabled(installing != nil || !LRRuntimeBridge.isRunning())
                 }
                 if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.orange)
+                    Label(failure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(0.12)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.warning.opacity(0.12)))
                 }
                 Text(LRRuntimeBridge.isRunning()
                      ? "Applies to the next desktop start; stop a running desktop first to switch. Desktops install from \(DesktopCatalog.distributionName(distro))'s own packages (network needed once). The LinuxRunner Desktop always stays installed as the fallback."
@@ -3029,7 +3063,7 @@ private struct DesktopEnvironmentView: View {
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Desktop Environment")
         .onAppear(perform: refresh)
         .confirmationDialog(pendingInstall.map { "Install \($0.title)?" } ?? "", isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } }), titleVisibility: .visible) {
@@ -3048,15 +3082,15 @@ private struct DesktopEnvironmentView: View {
                     DistroBadge(distributionID: distro, size: 18)
                     Text(DesktopCatalog.distributionName(distro)).font(.caption).foregroundColor(.secondary)
                     if (LRRuntimeBridge.gpuStatus() as? [String: Any])?["device"] as? Bool == true {
-                        StatusChip(text: "GPU", color: .green)
+                        StatusChip(text: "GPU", color: .lrGood)
                     }
                 }
             }
             Spacer()
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(LR.surface))
     }
 
     private var hyprlandEffectsCard: some View {
@@ -3069,7 +3103,7 @@ private struct DesktopEnvironmentView: View {
                 .font(.caption).foregroundColor(.secondary)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
     }
 
     /// Distribution-specific wording for the same desktop.
@@ -3139,30 +3173,30 @@ private struct GraphicsSettingsView: View {
             VStack(spacing: 16) {
                 // Status at a glance.
                 HStack(spacing: 14) {
-                    LRIconTile(symbol: deviceActive ? "bolt.fill" : "cpu", tint: deviceActive ? .green : .secondary, size: 56)
+                    LRIconTile(symbol: deviceActive ? "bolt.fill" : "cube.transparent", tint: deviceActive ? .lrGood : .secondary, size: 56)
                     VStack(alignment: .leading, spacing: 4) {
                         let running = LRRuntimeBridge.isRunning()
                         Text(deviceActive ? "Metal GPU Active" : running ? "Software Rendering" : "Linux Not Running").font(.title3.weight(.bold))
                         Text(chipName ?? (deviceActive ? "virtual GPU through ANGLE" : running ? "Linux graphics run on the CPU" : "The GPU starts together with Linux")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         HStack(spacing: 6) {
-                            if deviceActive { LRStatusPill(text: "virgl", color: .green); LRStatusPill(text: "ANGLE", color: .teal); LRStatusPill(text: "Metal", color: .blue); LRStatusPill(text: "Experimental", color: .orange) }
+                            if deviceActive { LRStatusPill(text: "virgl", color: .secondary); LRStatusPill(text: "ANGLE", color: .secondary); LRStatusPill(text: "Experimental", color: .lrWarning) }
                             else if running { LRStatusPill(text: "Mesa", color: .secondary) }
                         }
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(LR.surface))
 
                 if LRRuntimeBridge.virglCompiledIn() {
-                    LRCard(title: "Linux GPU", symbol: "cpu.fill", value: ["automatic": "Automatic", "metal": "Metal", "software": "Software"][gpuMode]) {
+                    LRCard(title: "Linux GPU", symbol: "bolt.square.fill", value: ["automatic": "Automatic", "metal": "Metal", "software": "Software"][gpuMode]) {
                         LRChoiceList(choices: [
                             LRChoice(id: "automatic", title: "Automatic", subtitle: "Metal GPU when it starts; software otherwise", symbol: "wand.and.stars"),
                             LRChoice(id: "metal", title: "Metal GPU", subtitle: "Virtual GPU on the iPhone's graphics chip", symbol: "bolt.fill"),
                             LRChoice(id: "software", title: "Software", subtitle: "CPU only; most compatible, slowest", symbol: "cpu"),
                         ], selection: $gpuMode)
                         .onChange(of: gpuMode) { LRRuntimeBridge.setGPUMode($0); gpu = LRRuntimeBridge.gpuStatus() as? [String: Any] ?? [:] }
-                        if restartNeeded { Label("Takes effect after LinuxRunner restarts", systemImage: "arrow.clockwise.circle.fill").font(.footnote.weight(.medium)).foregroundColor(.orange) }
+                        if restartNeeded { Label("Takes effect after LinuxRunner restarts", systemImage: "arrow.clockwise.circle.fill").font(.footnote.weight(.medium)).foregroundColor(.lrWarning) }
                         LRMoreInfo {
                             Text("Linux gets a virtual GPU through Mesa's virgl driver, translated to Metal by ANGLE. Desktops, Hyprland, Plasma and SteamOS composite with it; each application picks its own renderer below. If the GPU does not start, LinuxRunner uses software and says why.")
                             if let detail = gpu["detail"] as? String, !detail.isEmpty { Text(detail).font(.caption.monospaced()).textSelection(.enabled) }
@@ -3174,7 +3208,7 @@ private struct GraphicsSettingsView: View {
                     LRCard(title: "Vulkan", symbol: "cube.transparent.fill",
                            value: !Self.vulkanDistribution ? "Not for this distribution" : !LRRuntimeBridge.vulkanCompiledIn() ? "Unavailable" : LRRuntimeBridge.vulkanActive() ? "Active" : vulkan ? "On" : "Off") {
                       if !Self.vulkanDistribution {
-                        Text("Vulkan and OpenGL 4.6 (Zink) work with Arch Linux ARM, Manjaro, Fedora, openSUSE and NixOS. \(DesktopCatalog.distributionName(DesktopCatalog.activeDistribution()))'s Mesa does not run them on LinuxRunner yet; its apps keep using GPU (Metal) below.")
+                        Text("Works on Arch Linux ARM, Manjaro, Fedora, openSUSE and NixOS. Apps on this distribution use GPU (Metal) below.")
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                       } else if !LRRuntimeBridge.vulkanCompiledIn() {
                         Text("This installation has no Vulkan driver (Frameworks/KosmicKrisp.framework). If you re-signed the app, keep its frameworks when signing.")
@@ -3187,13 +3221,13 @@ private struct GraphicsSettingsView: View {
                             }
                         }
                         .onChange(of: vulkan) { LRRuntimeBridge.setVulkanEnabled($0) }
-                        if vulkan != LRRuntimeBridge.vulkanActive() { Label("Takes effect after LinuxRunner restarts", systemImage: "arrow.clockwise.circle.fill").font(.footnote.weight(.medium)).foregroundColor(.orange) }
+                        if vulkan != LRRuntimeBridge.vulkanActive() { Label("Takes effect after LinuxRunner restarts", systemImage: "arrow.clockwise.circle.fill").font(.footnote.weight(.medium)).foregroundColor(.lrWarning) }
                         let status = LRRuntimeBridge.vulkanStatus()
                         if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary) }
                         if let vulkanInstall { Label(vulkanInstall, systemImage: "arrow.down.circle").font(.footnote) }
-                        if let vulkanFailure { Label(vulkanFailure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.orange) }
+                        if let vulkanFailure { Label(vulkanFailure, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) }
                         LRMoreInfo {
-                            Text("Linux applications get Vulkan through the distribution's own Mesa Venus driver, run on the iPhone GPU by KosmicKrisp (Mesa's Vulkan driver on Metal). With Vulkan (Zink) below, OpenGL applications use it too: OpenGL 4.6 instead of virgl's. Needs Metal 4: an A14 or later GPU and iOS 26. Tested on a Mac; iPhone results are still being collected. If Vulkan does not start, OpenGL keeps working as before.")
+                            Text("Gives Linux apps Vulkan on the iPhone GPU, and OpenGL 4.6 when Vulkan (Zink) is chosen below. Needs iOS 26 and an A14 chip or later. Tested on a Mac; iPhone results are still being collected. If it does not start, OpenGL keeps working.")
                         }
                       }
                     }
@@ -3218,13 +3252,13 @@ private struct GraphicsSettingsView: View {
                     }
                     ForEach(processes.indices, id: \.self) { index in
                         ProcessGraphicsRow(values: processes[index])
-                            .padding(10).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.tertiarySystemGroupedBackground)))
+                            .padding(10).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LR.raised))
                     }
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12).padding(.bottom, 96)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(LR.background.ignoresSafeArea())
         .navigationTitle("Graphics").navigationBarTitleDisplayMode(.inline)
         .onAppear { summary = LRRuntimeBridge.graphicsSummary(); gpu = LRRuntimeBridge.gpuStatus() as? [String: Any] ?? [:] }
         .onReceive(refresh) { _ in summary = LRRuntimeBridge.graphicsSummary() }
@@ -3271,7 +3305,7 @@ private struct ProcessGraphicsRow: View {
                 Spacer()
                 Text(age < 5 ? String(format: "%.0f fps", number("fps")) : "idle").font(.caption.monospacedDigit()).foregroundColor(.secondary)
             }
-            ProgressView(value: total > 0 ? metal / total : 0).tint(.green)
+            ProgressView(value: total > 0 ? metal / total : 0).tint(.lrGood)
             Text(String(format: "%.0f%% of draws on the GPU · %@ GPU, %@ software", total > 0 ? 100 * metal / total : 0, format(metal), format(mesa))).font(.caption).foregroundColor(.secondary)
             if let reasons = values["reasons"], reasons != "none" { Text("Software fallbacks: " + reasons.replacingOccurrences(of: ",", with: ", ")).font(.caption2).foregroundColor(.secondary).lineLimit(2) }
         }.accessibilityElement(children: .combine)
@@ -3280,22 +3314,33 @@ private struct ProcessGraphicsRow: View {
 }
 private struct LinuxRunnerAboutView: View {
     @State private var notices = false
-    var body: some View { List {
-        Section { Text("LinuxRunner").font(.title.weight(.bold)); Text("Local Linux ARM64 userspace for iPhone.").foregroundColor(.secondary) }
-        Section("Developer Build") {
-            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"))")
-            Text("Source: " + (Bundle.main.object(forInfoDictionaryKey: "LinuxRunnerSourceCommit") as? String ?? "unknown")).font(.caption).textSelection(.enabled)
-            Text("Linux userspace → ARM64 interpreter → Linux ABI compatibility → iOS/XNU").font(.caption)
+    private func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "—" }
+    var body: some View { LRList {
+        Section {
+            HStack(spacing: 14) {
+                LRIconTile(symbol: "terminal.fill", size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("LinuxRunner").font(.title2.weight(.bold))
+                    Text("Real ARM64 Linux programs on your \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")").font(.subheadline).foregroundColor(.secondary)
+                }
+            }.padding(.vertical, 6)
         }
-        Section { Button("Third-Party Notices & Credits") { notices = true }; Text("LinuxRunner includes open-source components. Their licenses and attribution remain available; no kernel or virtual machine is booted.").font(.caption).foregroundColor(.secondary) }
+        Section {
+            LabeledContentRow("Version", value: info("CFBundleShortVersionString"))
+            LabeledContentRow("Build", value: info("CFBundleVersion"))
+            LabeledContentRow("Source", value: String(info("LinuxRunnerSourceCommit").prefix(12)))
+        }
+        Section { Button("Licenses & Credits") { notices = true } } footer: {
+            Text("No virtual machine and no Linux kernel: LinuxRunner runs the programs itself. It is built from open-source software.")
+        }
     }.navigationTitle("About").sheet(isPresented: $notices) { NoticesView() } }
 }
 
 struct GuestCrashListView: View {
     @State private var reports: [GuestCrashReport] = []
     var body: some View {
-        List {
-            if reports.isEmpty { Text("No guest application failures recorded.").foregroundColor(.secondary) }
+        LRList {
+            if reports.isEmpty { Text("No Linux app has crashed.").foregroundColor(.secondary) }
             ForEach(reports) { report in
                 NavigationLink(destination: GuestCrashDetailView(report: report)) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -3305,8 +3350,8 @@ struct GuestCrashListView: View {
                     }
                 }
             }
-            Section { Text(GuestCrashCenter.storageStatus()).font(.footnote).foregroundColor(.secondary); Text("Keeps the latest 20 failures across restarts. Handled guest signals are not crashes. Nonzero exits are labeled separately. Reports omit arbitrary application output and webpage contents.").font(.footnote).foregroundColor(.secondary) }
-        }.navigationTitle("Application Crashes")
+            Section { Text(GuestCrashCenter.storageStatus()).font(.footnote).foregroundColor(.secondary); Text("The latest 20 crashes are kept. Reports leave out what the app printed and the contents of web pages.").font(.footnote).foregroundColor(.secondary) }
+        }.navigationTitle("App Crashes")
             .onAppear { reports = GuestCrashCenter.reports() }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LRGuestCrashRecorded"))) { _ in reports = GuestCrashCenter.reports() }
     }
@@ -3318,13 +3363,13 @@ struct GuestCrashDetailView: View {
     @State private var share: ExportItem?
     @State private var error: String?
     var body: some View {
-        List {
+        LRList {
             Section {
                 Text(report.summary).font(.headline).textSelection(.enabled)
                 Button("Copy Error") { UIPasteboard.general.string = report.summary }
                 Button("Copy Full Report") { UIPasteboard.general.string = report.fullText }
                 Button("Share Report") { do { share = ExportItem(url: try GuestCrashCenter.export(report)) } catch { self.error = error.localizedDescription } }
-                if let error = error { Text(error).foregroundColor(.red) }
+                if let error = error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundColor(.lrWarning) }
             }
             Section("Full Report") { Text(report.fullText).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
         }.navigationTitle("Crash Details")
@@ -3802,15 +3847,15 @@ struct InstallProgressCard: View {
     @State private var showLog = false
     @State private var sweep = false
     private func clock(_ seconds: Double) -> String { String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) }
-    private func tint(_ state: InstallMonitor.State) -> Color { state.phase == "failed" ? .orange : state.phase == "succeeded" ? .green : .accentColor }
+    private func tint(_ state: InstallMonitor.State) -> Color { state.phase == "failed" ? .lrWarning : state.phase == "succeeded" ? .lrGood : .accentColor }
 
     @ViewBuilder private func ring(_ state: InstallMonitor.State) -> some View {
         ZStack {
             Circle().stroke(tint(state).opacity(0.18), lineWidth: 4)
             if state.phase == "succeeded" {
-                Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundColor(.green)
+                Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundColor(.lrGood)
             } else if state.phase == "failed" {
-                Image(systemName: "exclamationmark").font(.system(size: 15, weight: .bold)).foregroundColor(.orange)
+                Image(systemName: "exclamationmark").font(.system(size: 15, weight: .bold)).foregroundColor(.lrWarning)
             } else if state.fraction >= 0 {
                 Circle().trim(from: 0, to: max(0.02, state.fraction)).stroke(tint(state), style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90)).animation(.easeOut(duration: 0.4), value: state.fraction)
@@ -3886,14 +3931,14 @@ struct InstallProgressCard: View {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(finished.suffix(4).enumerated()), id: \.offset) { _, step in
                                 Label(step, systemImage: "checkmark.circle.fill").font(.caption2).foregroundColor(.secondary).lineLimit(1)
-                                    .labelStyle(TintedIconLabel(tint: .green))
+                                    .labelStyle(TintedIconLabel(tint: .lrGood))
                             }
                         }
                     }
                     Label("Keep LinuxRunner open until it finishes", systemImage: "iphone").font(.caption2).foregroundColor(.secondary)
                 }
                 if let error = state.error {
-                    Text(error).font(.footnote).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                    Text(error).font(.footnote).foregroundColor(.lrWarning).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 16) {
                         if let log = state.log, !log.isEmpty { Button(showLog ? "Hide Details" : "Show Details") { showLog.toggle() } }
                         Button("Dismiss") { monitor.dismiss() }
@@ -3926,19 +3971,17 @@ private struct TintedIconLabel: LabelStyle {
 // time). Memory: private anonymous guest pages per process (shared mappings
 // are listed separately because every process mapping them would count them),
 // plus the whole app's footprint as iOS accounts it. No value is estimated.
-// The app's own dark style: black background, iOS dark grouped cards, white
-// text and the app accent blue.
+// Always dark, in the app's own colours (LR).
 private enum TaskStyle {
-    static let base = Color.black
-    static let panel = Color(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255)
-    static let line = Color(red: 0x2c / 255, green: 0x2c / 255, blue: 0x2e / 255)
+    static let base = LR.background
+    static let panel = LR.surface
+    static let line = LR.raised
     static let text = Color.white
-    static let dim = Color(red: 0x8e / 255, green: 0x8e / 255, blue: 0x93 / 255)
-    static let frost = Color(red: 0.36, green: 0.68, blue: 0.98)
-    static let blue = Color(red: 0.12, green: 0.30, blue: 0.52)
-    static let green = Color(red: 0x30 / 255, green: 0xd1 / 255, blue: 0x58 / 255)
-    static let yellow = Color(red: 0xff / 255, green: 0xd6 / 255, blue: 0x0a / 255)
-    static let red = Color(red: 0xff / 255, green: 0x45 / 255, blue: 0x3a / 255)
+    static let dim = Color.secondary
+    static let frost = Color.accentColor
+    static let green = LR.good
+    static let yellow = LR.warning
+    static let red = LR.bad
 }
 
 private struct GuestProcess: Identifiable {
@@ -4066,6 +4109,8 @@ struct TaskManagerView: View {
     private let timer = Timer.publish(every: TaskSampler.interval, on: .main, in: .common).autoconnect()
     private let cores = Double(max(Int(ProcessInfo.processInfo.environment["LINUXRUNNER_CPU_CORES"] ?? "") ?? 4, 1))
 
+    private let distribution = EnvironmentCatalog.activeName()
+
     private var shown: [GuestProcess] {
         let filtered = search.isEmpty ? sampler.processes : sampler.processes.filter { $0.name.localizedCaseInsensitiveContains(search) || String($0.id) == search }
         switch sort {
@@ -4110,9 +4155,9 @@ struct TaskManagerView: View {
             ForEach(Array(["Overview", "Processes", "Performance"].enumerated()), id: \.offset) { index, title in
                 Button { withAnimation(.easeInOut(duration: 0.2)) { tab = index } } label: {
                     Text(title).font(.subheadline.weight(.semibold))
-                        .foregroundColor(tab == index ? .white : TaskStyle.dim)
+                        .foregroundColor(tab == index ? LR.onAccent : TaskStyle.dim)
                         .frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .background(Capsule().fill(tab == index ? TaskStyle.frost.opacity(0.35) : Color.clear))
+                        .background(Capsule().fill(tab == index ? TaskStyle.frost : Color.clear))
                 }.buttonStyle(.plain)
             }
         }
@@ -4138,7 +4183,7 @@ struct TaskManagerView: View {
             Text(label).font(.caption).foregroundColor(TaskStyle.dim).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(TaskStyle.panel))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(TaskStyle.panel))
     }
     private static func bytes(_ kb: Double) -> String { kb >= 1024 * 1024 ? String(format: "%.1f GB", kb / 1048576) : kb >= 1024 ? String(format: "%.0f MB", kb / 1024) : String(format: "%.0f KB", kb) }
 
@@ -4156,7 +4201,7 @@ struct TaskManagerView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 tile("\(sampler.processes.count)", "Processes", "square.stack.3d.up.fill", TaskStyle.frost)
                 tile("\(sampler.processes.reduce(0) { $0 + $1.threads })", "Threads", "point.3.connected.trianglepath.dotted", Color(red: 0.75, green: 0.45, blue: 1))
-                tile(sampler.footprint > 0 ? Self.bytes(Double(sampler.footprint) / 1024) : "—", "App memory (iOS)", "memorychip", TaskStyle.yellow)
+                tile(sampler.footprint > 0 ? Self.bytes(Double(sampler.footprint) / 1024) : "—", "App memory (iOS)", "memorychip", TaskStyle.frost)
                 tile((gpu["device"] as? Bool ?? false) ? "Metal GPU" : "Software", "Graphics", "cube.transparent.fill", (gpu["device"] as? Bool ?? false) ? TaskStyle.green : TaskStyle.dim)
             }
             card("Top processes", systemImage: "flame.fill") {
@@ -4166,7 +4211,7 @@ struct TaskManagerView: View {
                 if sampler.processes.isEmpty { Text("Linux is not running.").font(.callout).foregroundColor(TaskStyle.dim) }
             }
             card("LinuxRunner", systemImage: "cpu") {
-                row("Distribution", LRRuntimeBridge.activeRootName() ?? "None")
+                row("Distribution", distribution)
                 row("Execution", (LRRuntimeBridge.jitStatusReport() as? [String: Any])?["state"] as? String ?? (jit ? "JIT" : "Interpreter"))
                 row("Renderer", gpu["active"] as? String ?? "Software")
             }
@@ -4213,7 +4258,7 @@ struct TaskManagerView: View {
                     ForEach(Array(["CPU", "Memory", "PID", "Name"].enumerated()), id: \.offset) { index, title in
                         Button { sort = index } label: {
                             Text(title).font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 6)
-                                .foregroundColor(sort == index ? .black : TaskStyle.text)
+                                .foregroundColor(sort == index ? LR.onAccent : TaskStyle.text)
                                 .background(Capsule().fill(sort == index ? TaskStyle.frost : TaskStyle.panel))
                         }.buttonStyle(.plain)
                     }
@@ -4224,7 +4269,7 @@ struct TaskManagerView: View {
                 Button { selected = p } label: { processRow(p) }
                     .listRowBackground(TaskStyle.panel)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.insetGrouped).modifier(LRListBackground())
         }
     }
 
@@ -4269,7 +4314,7 @@ private struct ProcessDetailView: View {
     @State private var result: String?
     var body: some View {
         NavigationView {
-            List {
+            LRList {
                 Section("Process") {
                     DetailRow("Name", value: process.name); DetailRow("PID", value: "\(process.id)")
                     DetailRow("Parent PID", value: "\(process.ppid)"); DetailRow("User ID", value: "\(process.uid)")
@@ -4319,7 +4364,7 @@ private struct RecoveryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(halted ? "Linux stopped" : "Safe Mode", systemImage: halted ? "exclamationmark.octagon.fill" : "lifepreserver.fill")
-                .font(.headline).foregroundColor(halted ? .red : .orange)
+                .font(.headline).foregroundColor(halted ? .lrBad : .lrWarning)
             Text(reason).font(.subheadline)
             Text(halted
                  ? "LinuxRunner stays open and your files are kept. Close and reopen LinuxRunner to start Linux again. If Linux stopped while starting, the next launch opens in Safe Mode so you can choose another environment first."
@@ -4339,15 +4384,15 @@ private struct RecoveryCard: View {
             }
             HStack(spacing: 10) {
                 if canStart && !halted {
-                    Button(action: start) { Label("Start Linux", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                    Button(action: start) { Label("Start Linux", systemImage: "play.fill") }.buttonStyle(.lrPrimary)
                 }
-                Button(action: showDiagnostics) { Label("Diagnostics", systemImage: "stethoscope") }.buttonStyle(.bordered)
+                Button(action: showDiagnostics) { Label("Diagnostics", systemImage: "stethoscope") }.buttonStyle(.lrSecondary)
                 Spacer()
                 if !halted { Button("Dismiss", action: dismiss).font(.footnote) }
             }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill((halted ? Color.red : Color.orange).opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill((halted ? LR.bad : LR.warning).opacity(0.12)))
         .accessibilityIdentifier("RecoveryCard")
     }
 }

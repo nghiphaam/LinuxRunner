@@ -1,6 +1,6 @@
 # Files between iOS and Linux
 
-Open **Settings → Files & Devices → File Sharing** for the selected environment. The File Sharing screen groups Import Files, Export Files and Shared Folders. **Choose Destination & Import**, **Select File or Folder to Export** and **Open Shared Folder** lead to the same guarded **Shared Files** browser. **Add or Manage Shared Folders** retains the native Files picker and existing security-scoped folder bookmarks. The browser works with that environment’s folder, independently of the current terminal directory.
+Open **Settings → File Sharing** for the selected environment. The File Sharing screen groups Import Files, Export Files and Shared Folders. **Choose Destination & Import**, **Select File or Folder to Export** and **Open Shared Folder** lead to the same guarded **Shared Files** browser. **Add or Manage Shared Folders** retains the native Files picker and existing security-scoped folder bookmarks. The browser works with that environment’s folder, independently of the current terminal directory.
 
 ## Import
 
@@ -10,7 +10,7 @@ Open **Settings → Files & Devices → File Sharing** for the selected environm
 
 The configured Linux account receives a `~/Shared` alias when that name is free. An existing file, folder or alias is preserved. `/mnt/LinuxRunnerShared` remains the explicit shared location. This is one folder per environment, not a separate private folder for each Linux account.
 
-In iOS Files, browse **On My iPhone/iPad → LinuxRunner → Shared → <environment root name>**. Existing Downloads exchanges and external-folder bookmarks are retained; the browser links to **Previous Downloads Exchange**. No automatic migration deletes or replaces those files.
+In iOS Files, browse **On My iPhone/iPad → LinuxRunner → Shared → <environment root name>**. Existing Downloads exchanges and external-folder bookmarks are retained; the browser links to **Old Downloads Folder**. No automatic migration deletes or replaces those files.
 
 ## Export
 

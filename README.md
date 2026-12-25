@@ -91,12 +91,12 @@ Optional ways to use the Linux on your iPhone, in **Settings → General → Lin
 **DeX Mode** brings the Linux desktop to a compatible external display. Use a keyboard and mouse, or turn the iPhone into a touchpad. This is LinuxRunner's own desktop integration and ARM64 runtime; Android and Samsung DeX are not involved.
 
 1. Connect a compatible display using an adapter/cable supported by your device. For AirPlay, connect to a compatible receiver through **iOS Control Center → Screen Mirroring**.
-2. Enable **Settings → Devices → External Desktop Output**.
+2. Enable **Settings → Devices → Use a Connected Display**.
 3. Choose **Home → Open Desktop** (or **Resume Desktop**).
-4. In the viewer, open **Desktop → Use iPhone as Trackpad**. Controls become available when a separate external scene and desktop frame are ready.
+4. In the viewer, open **Desktop → Use This Device as Trackpad**. Controls become available when a separate external scene and desktop frame are ready.
 5. Slide to move, tap to click, hold and slide to drag. Use two fingers to scroll or tap for right click. The keyboard button opens typing controls; compatible hardware input is forwarded through iOS.
 
-Use **Desktop → Desktop Settings… → Display** for scaling and **Resolution & Viewer Preferences**. Guest resolution changes apply at the next desktop start; viewer scaling changes immediately. The default desktop size is 960 × 540.
+Use **Desktop → Desktop Settings… → Display** for scaling and **Resolution & Gestures**. Guest resolution changes apply at the next desktop start; viewer scaling changes immediately. The default desktop size is 960 × 540.
 
 AirPlay receiver behavior varies. Plain screen mirroring shows the same image and cannot provide an independent phone control surface. This is one Linux desktop output, not multiple extended guest monitors. Miracast-only receivers are unsupported. [Display and input guide](docs/NETWORKING_AND_DISPLAYS.md)
 
@@ -178,7 +178,7 @@ Installing the IPA installs the app. **Installing a Linux distribution is a sepa
 7. On Home, choose **Terminal** or **Open Desktop**. **Resume Desktop** reconnects to an existing session.
 8. Optionally choose another desktop in Settings, enable Metal, or configure external output. Configure JIT only if you want to experiment with it.
 
-Try `cat /etc/os-release` and `uname -m` in the terminal. Install Linux applications through **App Manager** or your distribution's package manager. Package availability does not guarantee compatibility.
+Try `cat /etc/os-release` and `uname -m` in the terminal. Install Linux applications through the **App Store** on Home or your distribution's package manager. Package availability does not guarantee compatibility.
 
 [Full setup walkthrough, account options and package commands](docs/GETTING_STARTED.md)
 
@@ -412,7 +412,7 @@ This combines **instruction interpretation/translation and userspace compatibili
 
 ## Troubleshooting and Contributing
 
-Use [Troubleshooting](docs/TROUBLESHOOTING.md) before reinstalling an environment. **App Manager → Repair Center** offers diagnostics and package repair. **Settings → Advanced → Export Open Desktop Report** collects session information; inspect logs for personal data before sharing.
+Use [Troubleshooting](docs/TROUBLESHOOTING.md) before reinstalling an environment. **Distributions → your distribution → Package Tools → Repair Center** offers diagnostics and package repair. **Settings → Storage & Maintenance → Export Desktop Report** collects session information; inspect logs for personal data before sharing.
 
 [Report an issue](https://github.com/mxhm11cr/LinuxRunner/issues/new/choose) with your device, OS, version/build, distribution, desktop, graphics/backend status and reproducible steps. Contributions and scoped compatibility reports are welcome: [Contributing](CONTRIBUTING.md).
 
