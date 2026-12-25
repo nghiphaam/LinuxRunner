@@ -577,6 +577,8 @@ static NSString *LRActiveEnvironmentName(void){
     atomic_store(&runtime_syscall_timing_enabled,atomic_load(&diagnosticLevel)>=3);
     runtime_syscall_result_observer=LRObserveCompletedCall;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(thermalStateChanged:) name:NSProcessInfoThermalStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerStateChanged:) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    task_set_low_power(NSProcessInfo.processInfo.lowPowerModeEnabled);
     LRBootEvent("manual/automatic boot requested; optional numeric observers installed");
     return YES;
 }
@@ -650,6 +652,11 @@ static NSString *LRActiveEnvironmentName(void){
 }
 static NSString *LRThermalState(void) {
     switch(NSProcessInfo.processInfo.thermalState){case NSProcessInfoThermalStateNominal:return @"Nominal";case NSProcessInfoThermalStateFair:return @"Fair";case NSProcessInfoThermalStateSerious:return @"Serious";case NSProcessInfoThermalStateCritical:return @"Critical";default:return @"Unknown";}
+}
++ (void)powerStateChanged:(NSNotification *)note {
+    BOOL low=NSProcessInfo.processInfo.lowPowerModeEnabled;
+    task_set_low_power(low);
+    [self logCategory:@"MEMORY" event:low?@"iOS Low Power Mode on: Linux runs on the efficient cores":@"iOS Low Power Mode off"];
 }
 + (void)thermalStateChanged:(NSNotification *)note {
     [self logCategory:@"MEMORY" event:[NSString stringWithFormat:@"host thermal state changed: %@ (iOS category; no temperature measurement)",LRThermalState()]];
@@ -1637,6 +1644,10 @@ static NSArray<NSString *> *LRLoginCommand(NSString *name, NSError **error) {
         "cd /root 2>/dev/null; exec /run/current-system/sw/bin/bash -l 2>/dev/null || exec %@/sw/bin/bash -l\n",system,system];
     return @[bash,@"-c",script];
 }
++ (nullable NSArray<NSString *> *)rootShellWithoutLoginCommand {
+    if (LRAccountTool(@[@"/bin/login"]) || !LRAccountTool(@[@"/bin/sh"])) return nil;
+    return @[LRAccountTool(@[@"/bin/bash", @"/usr/bin/bash"]) ?: @"/bin/sh", @"-l"];
+}
 + (NSArray *)defaultLinuxLoginCommand:(NSError **)error {
     NSString *name = self.defaultLinuxUser;
     if ([name isEqual:@"root"]) return nil;
@@ -1652,30 +1663,20 @@ static NSArray<NSString *> *LRLoginCommand(NSString *name, NSError **error) {
     if (!lr_linux_account_name_valid(name.UTF8String) || [name isEqual:@"root"]) {
         if (error) *error=lrError(EINVAL, @"Use 1–32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or underscore."); return nil;
     }
-    // Use getent semantics inside the real account tool too: its own database
-    // locking and duplicate-name checks are authoritative, not this UI list.
-    NSString *passwd=LRAccountTool(@[@"/usr/bin/passwd", @"/bin/passwd", @"/run/wrappers/bin/passwd", @"/run/current-system/sw/bin/passwd"]);
-    // shadow's useradd on glibc distributions (Debian, Arch Linux ARM); BusyBox adduser on Alpine.
-    NSString *create=LRAccountTool(self.activeEnvironmentIsDebian || self.activeEnvironmentIsArch || self.activeEnvironmentIsFedora || self.activeEnvironmentIsSteamOS ? @[@"/usr/sbin/useradd", @"/usr/bin/useradd"] : [[LRRuntimeBridge activeDistributionID] isEqual:@"nixos"] ? @[@"/run/current-system/sw/bin/useradd"] : @[@"/usr/sbin/adduser", @"/sbin/adduser", @"/usr/bin/adduser", @"/bin/adduser"]);
-    if (!passwd || !create) { if(error)*error=lrError(ENOENT, @"Account tools are not installed yet. Use Create Account in Linux Users; it installs them automatically."); return nil; }
-    // Administrator: the distribution's sudo group (sudo on Debian, wheel on
-    // Alpine); sudo then asks for the user's own password.
-    NSString *grant=@"";
-    if (administrator) {
-        if (!self.canGrantAdministrator) { if(error)*error=lrError(ENOENT, @"sudo is not installed in this environment; install it first, or create the user without administrator access."); return nil; }
-        grant=[[self activeDistributionID] isEqual:@"nixos"] ? @" && usermod -aG wheel -- \"$1\"" :   // NixOS: wheel, allowed by its own sudo configuration
-              self.activeEnvironmentIsDebian ? @" && { getent group sudo >/dev/null || groupadd --system sudo; } && usermod -aG sudo -- \"$1\"" :
-            (self.activeEnvironmentIsArch || self.activeEnvironmentIsFedora || self.activeEnvironmentIsSteamOS) ? @" && { getent group wheel >/dev/null || groupadd --system wheel; } && usermod -aG wheel -- \"$1\""
-             " && { [ -e /etc/sudoers.d/linuxrunner-wheel ] || { mkdir -p /etc/sudoers.d && printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/linuxrunner-wheel && chmod 0440 /etc/sudoers.d/linuxrunner-wheel; }; }" :
-            @" && { getent group wheel >/dev/null || addgroup -S wheel; } && addgroup \"$1\" wheel"
-             " && { [ -e /etc/sudoers.d/linuxrunner-wheel ] || { mkdir -p /etc/sudoers.d && printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/linuxrunner-wheel && chmod 0440 /etc/sudoers.d/linuxrunner-wheel; }; }";
-    }
-    BOOL nixos=[[self activeDistributionID] isEqual:@"nixos"];   // shadow tools; bash in the system profile
-    NSString *script=[NSString stringWithFormat:nixos ? @"\"$2\" --create-home --shell /run/current-system/sw/bin/bash -- \"$1\"%@ && exec \"$3\" \"$1\"" :
-        self.activeEnvironmentIsDebian || self.activeEnvironmentIsArch || self.activeEnvironmentIsFedora || self.activeEnvironmentIsSteamOS ?
-        @"\"$2\" --create-home --shell /bin/bash -- \"$1\"%@ && exec \"$3\" \"$1\"" :
-        @"\"$2\" -D -h \"/home/$1\" -s /bin/sh \"$1\"%@ && exec \"$3\" \"$1\"", grant];
-    return [self terminalForCommand:@[@"/bin/sh", @"-c", script, @"linuxrunner-create-user", name, create, passwd] directory:@"/"];
+    if (!self.accountToolsPresent) { if(error)*error=lrError(ENOENT, @"Account tools are not installed yet. Use Create Account in Linux Users; it installs them automatically."); return nil; }
+    if (administrator && !self.canGrantAdministrator) { if(error)*error=lrError(ENOENT, @"sudo is not installed in this environment; install it first, or create the user without administrator access."); return nil; }
+    // The account tool's own locking and duplicate-name checks are
+    // authoritative, not this UI's list. passwd asks for the password.
+    NSArray *command=[self createAccountCommand:name administrator:administrator ask:YES error:error];
+    return command ? [self terminalForCommand:command directory:@"/"] : nil;
+}
+// One script for every distribution (create-account.sh). Administrators are in
+// the distribution's own group: sudo on Debian, wheel elsewhere.
++ (NSArray<NSString *> *)createAccountCommand:(NSString *)name administrator:(BOOL)administrator ask:(BOOL)ask error:(NSError **)error {
+    NSURL *support=[NSBundle.mainBundle URLForResource:@"GUISupport" withExtension:@"bundle"];
+    NSString *script=support ? [NSString stringWithContentsOfURL:[support URLByAppendingPathComponent:@"create-account.sh"] encoding:NSUTF8StringEncoding error:nil] : nil;
+    if (!script.length) { if(error)*error=lrError(ENOENT, @"LinuxRunner's account script is missing from the app."); return nil; }
+    return @[@"/bin/sh", @"-c", script, @"linuxrunner-create-user", name, !administrator ? @"-" : self.activeEnvironmentIsDebian ? @"sudo" : @"wheel", ask ? @"ask" : @"hash"];
 }
 // ---- Native account setup ---------------------------------------------------
 // The app hashes the password (SHA-512 crypt) and the hash goes to chpasswd -e
@@ -1695,9 +1696,26 @@ static NSData *LRReadGuestFile(NSString *path, size_t limit) {
     current = previous; fs_info_release(fs);
     return data;
 }
+// The LANG the distribution is set to (/etc/default/locale: Debian, Ubuntu;
+// /etc/locale.conf: Arch, Fedora, systemd), otherwise C.UTF-8, which every C
+// library here has built in.
++ (NSString *)guestLocale {
+    NSCharacterSet *other = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.@-"].invertedSet;
+    for (NSString *path in @[@"/etc/default/locale", @"/etc/locale.conf"]) {
+        NSData *data = LRReadGuestFile(path, 4096);
+        NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+            NSString *entry = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (![entry hasPrefix:@"LANG="]) continue;
+            NSString *value = [[entry substringFromIndex:5] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\"'"]];
+            if (value.length && value.length < 64 && [value rangeOfCharacterFromSet:other].location == NSNotFound) return value;
+        }
+    }
+    return @"C.UTF-8";
+}
 + (BOOL)accountToolsPresent {
-    return LRAccountTool(@[@"/usr/bin/passwd", @"/bin/passwd", @"/run/wrappers/bin/passwd", @"/run/current-system/sw/bin/passwd"]) && LRAccountTool(@[@"/usr/sbin/chpasswd", @"/sbin/chpasswd", @"/usr/bin/chpasswd", @"/bin/chpasswd"]) &&
-        LRAccountTool(@[@"/usr/sbin/useradd", @"/usr/sbin/adduser", @"/sbin/adduser", @"/usr/bin/adduser", @"/bin/adduser"]);
+    return LRAccountTool(@[@"/usr/bin/passwd", @"/bin/passwd", @"/run/wrappers/bin/passwd", @"/run/current-system/sw/bin/passwd"]) && LRAccountTool(@[@"/usr/sbin/chpasswd", @"/sbin/chpasswd", @"/usr/bin/chpasswd", @"/bin/chpasswd", @"/run/current-system/sw/bin/chpasswd"]) &&
+        LRAccountTool(@[@"/usr/sbin/useradd", @"/usr/bin/useradd", @"/usr/sbin/adduser", @"/sbin/adduser", @"/usr/bin/adduser", @"/bin/adduser", @"/run/current-system/sw/bin/useradd"]);
 }
 static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval timeout, void (^done)(BOOL ended)) {
     NSDate *start = NSDate.date;
@@ -1714,19 +1732,12 @@ static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval tim
     char salt[17], hash[160];
     if (lr_random_salt(salt) || lr_sha512_crypt(password.UTF8String, salt, hash, sizeof hash)) { completion(lrError(EIO, @"The password could not be prepared.")); return; }
     NSString *hashed = @(hash); memset(hash, 0, sizeof hash);
-    BOOL debian = self.activeEnvironmentIsDebian, arch = self.activeEnvironmentIsArch || self.activeEnvironmentIsFedora || self.activeEnvironmentIsSteamOS;
     void (^create)(void) = ^{
         progress(@"Creating your account");
-        NSString *grant = !administrator ? @"" : debian ?
-            @"{ getent group sudo >/dev/null || groupadd --system sudo; }; usermod -aG sudo -- \"$1\"\n" : arch ?
-            @"{ getent group wheel >/dev/null || groupadd --system wheel; }; usermod -aG wheel -- \"$1\"\n"
-             "[ -e /etc/sudoers.d/linuxrunner-wheel ] || { mkdir -p /etc/sudoers.d && printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/linuxrunner-wheel && chmod 0440 /etc/sudoers.d/linuxrunner-wheel; }\n" :
-            @"{ getent group wheel >/dev/null || addgroup -S wheel; }; addgroup \"$1\" wheel\n"
-             "[ -e /etc/sudoers.d/linuxrunner-wheel ] || { mkdir -p /etc/sudoers.d && printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/linuxrunner-wheel && chmod 0440 /etc/sudoers.d/linuxrunner-wheel; }\n";
-        NSString *script = [NSString stringWithFormat:@"set -e\nstty -echo 2>/dev/null || true\n"
-            "if command -v useradd >/dev/null; then useradd --create-home --shell /bin/bash -- \"$1\"; else adduser -D -h \"/home/$1\" -s /bin/sh \"$1\"; fi\n"
-            "%@IFS= read -r hash\nprintf '%%s:%%s\\n' \"$1\" \"$hash\" | chpasswd -e\n", grant];
-        TerminalViewController *process = [self terminalForCommand:@[@"/bin/sh", @"-c", script, @"linuxrunner-create-user", name] directory:@"/"];
+        NSError *error = nil;
+        NSArray *command = [self createAccountCommand:name administrator:administrator ask:NO error:&error];
+        if (!command) { completion(error); return; }
+        TerminalViewController *process = [self terminalForCommand:command directory:@"/"];
         [process.sessionTerminal sendInput:[[hashed stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
         LRWaitForProcess(process, 120, ^(BOOL ended) {
             (void)process;
@@ -1767,7 +1778,7 @@ static void LRWaitForProcess(TerminalViewController *process, NSTimeInterval tim
     NSString *hashed = @(hash); memset(hash, 0, sizeof hash);
     [self ensureAccountTools:NO progress:progress then:^{
         progress(@"Setting the password");
-        TerminalViewController *process = [self terminalForCommand:@[@"/bin/sh", @"-c", @"stty -echo 2>/dev/null || true\nIFS= read -r hash\nprintf '%s:%s\\n' \"$1\" \"$hash\" | chpasswd -e\n", @"linuxrunner-set-password", name] directory:@"/"];
+        TerminalViewController *process = [self terminalForCommand:@[@"/bin/sh", @"-c", @"stty -echo 2>/dev/null || true\nIFS= read -r hash\nPATH=$PATH:/run/current-system/sw/bin\nprintf '%s:%s\\n' \"$1\" \"$hash\" | chpasswd -e\n", @"linuxrunner-set-password", name] directory:@"/"];
         [process.sessionTerminal sendInput:[[hashed stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
         LRWaitForProcess(process, 60, ^(BOOL ended) {
             (void)process;

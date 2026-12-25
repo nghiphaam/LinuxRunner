@@ -222,6 +222,7 @@ static void tty_input_wakeup(struct tty *tty) {
     tty_poll_wakeup(tty, POLL_READ);
 }
 
+static size_t tty_canon_size(struct tty *tty);
 static int tty_push_char(struct tty *tty, char ch, bool flag, int blocking) {
     while (tty->bufsize >= sizeof(tty->buf)) {
         if (!blocking)
@@ -293,27 +294,37 @@ ssize_t tty_input(struct tty *tty, const char *input, size_t size, bool blocking
             if (ch == '\0') {
                 // '\0' is used to disable cc entries
                 goto no_special;
-            } else if (ch == cc[VERASE_] || ch == cc[VKILL_]) {
+            } else if (ch == cc[VERASE_] || ch == cc[VKILL_] ||
+                       (ch == cc[VWERASE_] && lflags & IEXTEN_)) {
                 // FIXME ECHOE and ECHOK are supposed to enable these
                 // ECHOKE enables erasing the line instead of echoing the kill char and outputting a newline
-                echo = lflags & ECHOK_;
-                int count = tty->bufsize;
-                if (ch == cc[VERASE_] && tty->bufsize > 0) {
-                    echo = lflags & ECHOE_;
-                    count = 1;
-                }
-                if (!(lflags & ECHO_))
-                    echo = false;
-                for (int i = 0; i < count; i++) {
+                echo = lflags & ECHO_ && lflags & (ch == cc[VKILL_] ? ECHOK_ : ECHOE_);
+                bool in_word = false;
+                while (tty->bufsize > 0) {
                     // don't delete past a flag
                     if (tty->buf_flag[tty->bufsize - 1])
                         break;
-                    tty->bufsize--;
+                    char last = tty->buf[tty->bufsize - 1];
+                    if (ch == cc[VWERASE_]) {
+                        bool word = (last >= '0' && last <= '9') || (last >= 'a' && last <= 'z') ||
+                            (last >= 'A' && last <= 'Z') || last == '_' || (last & 0x80);
+                        if (in_word && !word)
+                            break;
+                        in_word = word;
+                    }
+                    // One character, not one byte: a UTF-8 letter used to
+                    // leave half of itself in the line.
+                    do {
+                        last = tty->buf[--tty->bufsize];
+                    } while (iflags & IUTF8_ && (last & 0xc0) == 0x80 && tty->bufsize > 0 &&
+                             !tty->buf_flag[tty->bufsize - 1]);
                     if (echo) {
                         tty_echo(tty, "\b \b", 3);
-                        if (SHOULD_ECHOCTL(tty->buf[tty->bufsize]))
+                        if (SHOULD_ECHOCTL(last))
                             tty_echo(tty, "\b \b", 3);
                     }
+                    if (ch == cc[VERASE_])
+                        break;
                 }
                 echo = false;
             } else if (ch == cc[VEOF_]) {
@@ -334,6 +345,11 @@ canon_wake:
             } else {
                 if (!tty_send_input_signal(tty, ch, &queue)) {
 no_special:
+                    // As Linux: the last place in the buffer is kept for the
+                    // character that ends the line. More of a line nobody can
+                    // read yet is dropped; it used to block the newline too.
+                    if (tty->bufsize >= sizeof(tty->buf) - 1 && tty_canon_size(tty) == (size_t) -1)
+                        continue;
                     err = tty_push_char(tty, ch, /*flag*/false, blocking);
                     if (err < 0) {
                         done_size--;
@@ -857,18 +873,14 @@ void tty_hangup(struct tty *tty) {
     struct fd *fd;
     lock(&tty->fds_lock);
     list_for_each_entry(&tty->fds, fd, tty_other_fds) {
-        // Use trylock to avoid blocking — if we can't get poll_lock,
-        // the poll loop's 1-second timeout will pick up hung_up anyway.
-        if (pthread_mutex_trylock(&fd->poll_lock.m) == 0) {
+        // Use trylock to avoid blocking; if somebody keeps poll_lock for
+        // long, the poll loop's own bound picks up hung_up.
+        bool locked = false;
+        for (int attempt = 0; attempt < 64 && !(locked = trylock(&fd->poll_lock) == 0); attempt++) sched_yield();
+        if (locked) {
             struct poll_fd *poll_fd;
-            list_for_each_entry(&fd->poll_fds, poll_fd, polls) {
-                struct poll *poll = poll_fd->poll;
-                if (pthread_mutex_trylock(&poll->lock.m) == 0) {
-                    if (poll->notify_pipe[1] != -1)
-                        write(poll->notify_pipe[1], "", 1);
-                    unlock(&poll->lock);
-                }
-            }
+            list_for_each_entry(&fd->poll_fds, poll_fd, polls)
+                poll_interrupt(poll_fd->poll);
             unlock(&fd->poll_lock);
         }
     }
@@ -882,6 +894,7 @@ struct dev_ops tty_dev = {
     .fd.read = tty_read,
     .fd.write = tty_write,
     .fd.poll = tty_poll,
+    .fd.poll_announces = true,
     .fd.ioctl_size = tty_ioctl_size,
     .fd.ioctl = tty_ioctl,
 };

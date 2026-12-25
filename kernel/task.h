@@ -36,6 +36,7 @@ struct task {
     uid_t_ uid, gid;
     uid_t_ euid, egid;
     uid_t_ suid, sgid;
+    int nice; // -20..19, inherited; reported, not used for scheduling. pids_lock
 #define MAX_GROUPS 32
     unsigned ngroups;
     uid_t_ groups[MAX_GROUPS];
@@ -169,6 +170,8 @@ struct task {
     cond_t *waiting_cond;
     lock_t *waiting_lock;
     lock_t waiting_cond_lock;
+    struct poll *waiting_poll; // the poll this task sleeps in, under waiting_cond_lock
+    struct seccomp_filter *seccomp; // PR_SET_SECCOMP filters (misc.c), inherited by fork/clone and exec
     bool no_new_privs; // sticky Linux-visible promise; inherited by fork/clone and exec
     // PR_SET_PDEATHSIG: signal sent to this thread when its parent exits. Not
     // inherited by fork/clone children; cleared by a privilege-changing exec.
@@ -243,6 +246,13 @@ static inline void task_set_mm(struct task *task, struct mm *mm) {
 struct task *task_create_(struct task *parent);
 // Removes the process from the process table and frees it. Must be called with pids_lock.
 void task_destroy(struct task *task);
+// The host asks to save energy (iOS Low Power Mode): Linux threads then ask for
+// a class of service the system runs on its efficient cores.
+void task_set_low_power(bool on);
+
+struct seccomp_filter *seccomp_retain(struct seccomp_filter *filter);
+void seccomp_release(struct seccomp_filter *filter);
+int seccomp_check(unsigned nr, struct cpu_state *cpu);
 
 // misc
 void vfork_notify(struct task *task);

@@ -27,7 +27,10 @@ static int native_poll_set(struct pollfd_ *set, struct fd **files, unsigned coun
     struct pollfd local[128], *host=count<=64?local:calloc(count*2,sizeof(*host));
     if(!host)return _ENOMEM;
     struct timespec begin;clock_gettime(CLOCK_MONOTONIC,&begin);
-    int result=0;
+    int result=0;unsigned round=0;
+    // Host descriptors announce every change themselves, except these.
+    bool look_again=false;
+    for(unsigned i=0;i<count;i++)if(files[i] && !poll_fd_announces(files[i]))look_again=true;
     for(;;){
         result=0;unsigned host_count=0;
         for(unsigned i=0;i<count;i++){
@@ -51,16 +54,17 @@ static int native_poll_set(struct pollfd_ *set, struct fd **files, unsigned coun
         if(current->group->doing_group_exit){result=_EINTR;break;}
         lock(&current->sighand->lock);bool pending=!!(current->pending&~current->blocked);unlock(&current->sighand->lock);
         if(pending){result=_EINTR;break;}
-        int milliseconds=1000;
+        struct timespec limit=idle_wait(&round,1000000000);
+        int milliseconds=look_again?1000:limit.tv_sec*1000+limit.tv_nsec/1000000;
         if(timeout){
             struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
             long double remaining=(long double)timeout->tv_sec*1000+timeout->tv_nsec/1e6L-
                 ((long double)(now.tv_sec-begin.tv_sec)*1000+(now.tv_nsec-begin.tv_nsec)/1e6L);
             if(remaining<=0){result=0;break;}
-            if(remaining<1000)milliseconds=(int)remaining+(remaining>(int)remaining);
+            if(remaining<milliseconds)milliseconds=(int)remaining+(remaining>(int)remaining);
         }
         for(unsigned i=0;i<count;i++)if(files[i])sockrestart_begin_listen_wait(files[i]);
-        current->blocking=true;int n=poll(host,host_count,milliseconds);int error=errno;
+        current->blocking=true;int n=host_poll(host,host_count,milliseconds);int error=errno;
         current->blocking=false;
         bool restart=n<0&&error==EINTR&&sockrestart_should_restart_listen_wait();
         for(unsigned i=0;i<count;i++)if(files[i])sockrestart_end_listen_wait(files[i]);

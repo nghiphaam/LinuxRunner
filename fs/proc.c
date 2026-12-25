@@ -220,15 +220,26 @@ static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t
 }
 
 static int proc_readdir(struct fd *fd, struct dir_entry *entry) {
+    // "." and "..", as Linux: sysctl -a skips the first two names unread, and
+    // printed nothing when these were left out.
+    if (fd->offset < 2) {
+        strcpy(entry->name, fd->offset == 0 ? "." : "..");
+        entry->inode = fd->offset == 0 ? proc_entry_inode(&fd->proc.entry) : 1;
+        entry->type = dirent_type_from_mode(S_IFDIR);
+        fd->offset++;
+        return 1;
+    }
     struct proc_entry proc_entry = {0};
-    bool any_left = proc_dir_read(&fd->proc.entry, &fd->offset, &proc_entry);
+    unsigned long index = fd->offset - 2;
+    bool any_left = proc_dir_read(&fd->proc.entry, &index, &proc_entry);
+    fd->offset = index + 2;
     if (!any_left)
         return 0;
     proc_entry_getname(&proc_entry, entry->name);
     // Same lazy numbering as proc_lookup (the post-read directory index + 1),
     // so an entry listed before it was ever looked up still has an inode.
     if (proc_entry.meta->inode == 0)
-        proc_entry.meta->inode = fd->offset + 1;
+        proc_entry.meta->inode = index + 1;
     entry->inode = proc_entry_inode(&proc_entry);
     entry->type = dirent_type_from_mode(proc_entry_mode(&proc_entry));
     proc_entry_cleanup(&proc_entry);

@@ -505,6 +505,7 @@ void handle_interrupt(int interrupt) {
     if (interrupt == INT_SYSCALL) {
         // ARM64: syscall number in x8, args in x0-x5, return in x0
         unsigned syscall_num = cpu->regs[8];
+        // (A seccomp filter that answers the call itself uses the same skip.)
         // PTRACE_SYSCALL entry stop. The tracer may change the number (x8) or
         // arguments; -1 skips the call and x0 is the result, as on arm64 Linux.
         bool ptrace_skip = false;
@@ -513,6 +514,13 @@ void handle_interrupt(int interrupt) {
             ptrace_syscall_stop();
             syscall_num = cpu->regs[8];
             ptrace_skip = (int32_t) syscall_num == -1;
+        }
+        if (__builtin_expect(current->seccomp != NULL, 0) && !ptrace_skip) {
+            int allowed = seccomp_check(syscall_num, cpu);
+            if (allowed != 1) {
+                cpu->regs[0] = (uint64_t) (int64_t) allowed;
+                ptrace_skip = true;
+            }
         }
         uint64_t observe_args[6] = {0}; struct timespec observe_start = {0};
         bool observe = runtime_syscall_result_observer != NULL;

@@ -72,6 +72,13 @@ struct asbestos {
     // becomes non-empty. Threads check this to know when cleanup is needed.
     _Atomic unsigned jetsam_gen;
 
+    // Blocks are carved from chunks and die together, usually all at once with
+    // the process. Under lock.
+    struct block_chunk *chunk;   // the one being filled
+    struct list chunks;
+    struct gen_scratch *scratch;   // decode buffers (gen.h)
+    size_t chunk_bytes, native_blocks;   // native_blocks: blocks that ever owned native code
+
     lock_t lock;
     wrlock_t jetsam_lock;
 #ifdef ISH_JIT
@@ -92,6 +99,7 @@ struct fiber_fault_pc {
     uint64_t pc;
 };
 
+struct tlb;
 struct fiber_block {
     addr_t addr;
     addr_t end_addr;
@@ -123,9 +131,10 @@ struct fiber_block {
     // Precise fault PCs, sorted by start (owned; freed with the block).
     struct fiber_fault_pc *fault_pcs;
     uint32_t fault_pc_count;
-    // Copied from a template: fault_pcs and jit_pending are part of this
-    // allocation and are not freed on their own.
+    // fault_pcs and jit_pending are part of this allocation and are not freed
+    // on their own (every block except cpu_single_step's).
     bool one_piece;
+    struct block_chunk *chunk;   // where it was allocated; NULL: malloc
 
 #ifdef ISH_JIT
     uint32_t *native_link[2];
@@ -164,6 +173,8 @@ void asbestos_collect(struct asbestos *asbestos);
 // mem_changed.
 void asbestos_invalidate_range(struct asbestos *asbestos, page_t start, page_t end);
 void asbestos_invalidate_page(struct asbestos *asbestos, page_t page);
+// Page written last, if it holds translated code: drops that. As at the end of a block.
+void asbestos_flush_dirty_page(struct tlb *tlb);
 bool fiber_block_fault_pc(const struct fiber_block *block, const unsigned long *code_ptr, addr_t *pc);
 void asbestos_invalidate_all(struct asbestos *asbestos);
 

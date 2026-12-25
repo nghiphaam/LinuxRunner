@@ -732,5 +732,6 @@ static int timerfd_close(struct fd *fd) {
 static struct fd_ops timerfd_ops = {
     .read = timerfd_read,
     .poll = timerfd_poll,
+    .poll_announces = true,
     .close = timerfd_close,
 };

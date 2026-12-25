@@ -712,6 +712,7 @@ int do_wait(int idtype, pid_t_ id, struct siginfo_ *info, struct rusage_ *rusage
     lock(&pids_lock);
     int err;
     bool got_signal = false;
+    unsigned round = 0;
 
 retry:
     ;
@@ -778,16 +779,15 @@ none_ready:
         goto error;
 
     // no matching zombie found, wait for one.
-    // Use a bounded 1-second timeout to work around macOS condvar issues
-    // (pthread_cond_wait can block forever under thread contention).
+    // Children change state under pids_lock, so nothing can be missed; the
+    // bound is a safety net.
     current->blocking = true;
     {
-        struct timespec waitpid_timeout = {.tv_sec = 1, .tv_nsec = 0};
+        struct timespec waitpid_timeout = idle_wait(&round, 1000000000);
         int wait_err = wait_for(&current->group->child_exit, &pids_lock, &waitpid_timeout);
         if (wait_err == _EINTR) {
-            // Signal received during wait. A timeout is expected here: wait4
-            // polls once per second to avoid host condvar stalls and must not
-            // be reported to the guest as EINTR.
+            // Signal received during wait. A timeout is not reported to the
+            // guest as EINTR.
             got_signal = true;
         }
     }

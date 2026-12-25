@@ -11,6 +11,14 @@ exec 9>/var/lib/linuxrunner/kali-initialize.lock
 flock -x 9
 . /etc/os-release
 [ "$ID" = kali ] || { echo 'KALI_INIT: FAIL wrong distribution'; exit 1; }
+# The image's root profile fixes the width at 80 columns, so lines wrapped in
+# the wrong place on a phone, and forces TERM. Also for older installations.
+if [ ! -f /var/lib/linuxrunner/kali-terminal-fixed ]; then
+    if [ -f /root/.bash_profile ] && [ ! -L /root/.bash_profile ]; then
+        sed -i -e '/^stty columns 80$/d' -e '/^export TERM=xterm-256color$/d' -e 's/mkdir -pv /mkdir -p /; s/ln -sfv /ln -sf /' /root/.bash_profile
+    fi
+    : > /var/lib/linuxrunner/kali-terminal-fixed
+fi
 [ -f /var/lib/linuxrunner/initialized ] && exit 0
 [ "$(dpkg --print-architecture)" = arm64 ] || { echo 'KALI_INIT: FAIL wrong package architecture'; exit 1; }
 for tool in /bin/bash /usr/bin/apt-get /usr/bin/dpkg; do

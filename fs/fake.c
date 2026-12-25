@@ -326,7 +326,7 @@ static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, 
         if (flags & O_EXCL_) real_flags |= O_EXCL;
         // Truncate in generic_openat after guest DAC and file-cap invalidation.
         if (flags & O_APPEND_) real_flags |= O_APPEND;
-        if (flags & O_NONBLOCK_) real_flags |= O_NONBLOCK;
+        if (flags & (O_NONBLOCK_ | O_PATH_)) real_flags |= O_NONBLOCK; // O_PATH: see realfs_open
         if (flags & O_NOFOLLOW_) real_flags |= O_NOFOLLOW;
         // Reserve the descriptor before a create/truncate can have effects.
         fd = fd_create(&realfs_fdops);

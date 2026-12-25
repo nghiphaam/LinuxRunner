@@ -13,6 +13,7 @@
 #import "TerminalView.h"
 #import <objc/runtime.h>
 #import "BarButton.h"
+#import "LinuxRunner/TerminalKeys.h"
 #import "ArrowBarButton.h"
 #import "UserPreferences.h"
 #import "AboutViewController.h"
@@ -246,6 +247,7 @@
         NSArray<NSString *> *nix = [LRRuntimeBridge nixosRootShellCommand];
         if (nix) command = nix;
     }
+    if (!self.runnerCommand && [command.firstObject isEqual:@"/bin/login"]) command = [LRRuntimeBridge rootShellWithoutLoginCommand] ?: command;
     if (!self.runnerCommand) {
         NSError *accountError = nil;
         NSArray<NSString *> *login = [LRRuntimeBridge defaultLinuxLoginCommand:&accountError];
@@ -288,6 +290,9 @@
     self.sessionTerminal = terminal;
     NSString *stdioFile = [NSString stringWithFormat:@"/dev/pts/%d", tty->num];
     err = create_stdio(stdioFile.fileSystemRepresentation, TTY_PSEUDO_SLAVE_MAJOR, tty->num);
+    lock(&tty->lock);
+    tty->termios.iflags |= IUTF8_;   // Backspace removes a letter, not a byte
+    unlock(&tty->lock);
     tty_release(tty);
     if (err < 0) goto session_failed;
 
@@ -300,8 +305,7 @@
 #ifdef LINUXRUNNER
     // The glibc distributions use the same terminal/login path. su - selects
     // the configured user's home; a default root login starts in its home too.
-    if (!self.runnerDirectory.length && !self.runnerCommand &&
-        ([LRRuntimeBridge activeEnvironmentIsDebian] || [LRRuntimeBridge activeEnvironmentIsArch] || [LRRuntimeBridge activeEnvironmentIsFedora])) {
+    if (!self.runnerDirectory.length && !self.runnerCommand) {
         struct fd *home = generic_open("/root", O_RDONLY_ | O_DIRECTORY_, 0);
         if (!IS_ERR(home)) fs_chdir(current->fs, home);
     }
@@ -310,14 +314,19 @@
     {
     NSData *argumentBlock = [Terminal argumentBlockForCommand:command];
     const char *argv = argumentBlock.bytes;
-    const char *envp = "TERM=xterm-256color\0"
-        "HOME=/root\0"
-        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\0"
+    NSArray<NSString *> *environment = @[@"TERM=xterm-256color", @"COLORTERM=truecolor", @"HOME=/root",
+        @"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 #if defined(GUEST_ARM64)
-        "PYTHONMALLOC=malloc\0"
+        @"PYTHONMALLOC=malloc",
 #endif
-        ;
-    err = do_execve(command[0].UTF8String, command.count, argv, envp);
+#ifdef LINUXRUNNER
+        // Without a locale programs treat each byte of "é" or "ế" as a
+        // character of its own. A login through su or ssh reads the same file.
+        [@"LANG=" stringByAppendingString:[LRRuntimeBridge guestLocale]],
+#endif
+    ];
+    NSData *environmentBlock = [Terminal argumentBlockForCommand:environment];
+    err = do_execve(command[0].UTF8String, command.count, argv, environmentBlock.bytes);
     }
 #ifdef LINUXRUNNER
     [LRRuntimeBridge logCategory:@"SYSCALL" event:[NSString stringWithFormat:@"execve result=%d", err]];
@@ -643,12 +652,10 @@ session_failed:
         button.selected = !button.selected;   // blue label while latched; cleared after one key
         return;
     }
-    NSDictionary *sequences = @{@"ESC": @"\x1b", @"TAB": @"\t", @"HOME": @"\x1b[H", @"END": @"\x1b[F", @"PGUP": @"\x1b[5~", @"PGDN": @"\x1b[6~"};
-    if ([label isEqualToString:@"↑"]) [self pressKey:[self.terminal arrow:'A']];
-    else if ([label isEqualToString:@"↓"]) [self pressKey:[self.terminal arrow:'B']];
-    else if ([label isEqualToString:@"←"]) [self pressKey:[self.terminal arrow:'D']];
-    else if ([label isEqualToString:@"→"]) [self pressKey:[self.terminal arrow:'C']];
-    else if (sequences[label]) [self.terminal sendInput:[sequences[label] dataUsingEncoding:NSUTF8StringEncoding]];
+    NSDictionary<NSString *, NSNumber *> *special = @{@"↑": @(LR_KEY_UP), @"↓": @(LR_KEY_DOWN), @"←": @(LR_KEY_LEFT), @"→": @(LR_KEY_RIGHT),
+        @"HOME": @(LR_KEY_HOME), @"END": @(LR_KEY_END), @"PGUP": @(LR_KEY_PAGE_UP), @"PGDN": @(LR_KEY_PAGE_DOWN), @"TAB": @(LR_KEY_TAB)};
+    if (special[label]) [self.termView pressSpecialKey:special[label].intValue modifiers:0];   // with latched Ctrl/Alt: Ctrl-← moves a word
+    else if ([label isEqualToString:@"ESC"]) [self.terminal sendInput:[@"\x1b" dataUsingEncoding:NSUTF8StringEncoding]];
     else [self pressKey:label];   // "/", "-", "~", "|": through Ctrl/Alt latches like typed text
 }
 - (void)hideKeyboard:(id)sender { [self.termView resignFirstResponder]; }

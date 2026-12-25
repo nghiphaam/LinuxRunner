@@ -354,6 +354,13 @@ static int error_message(void *out, size_t capacity, struct nl_header req,
     return sizeof(reply);
 }
 
+int netlink_no_diagnostics(const void *request, size_t size, uint32_t port, void *response, size_t capacity) {
+    struct nl_header req;
+    if (size < sizeof(req)) return _EINVAL;
+    memcpy(&req, request, sizeof(req));
+    return error_message(response, capacity, req, port, _ENOENT);
+}
+
 // Non-dump RTM_GETLINK (e.g. "ip addr show dev en0"): one interface selected by
 // ifi_index or IFLA_IFNAME; ENODEV when absent; NLM_F_ACK adds the ACK.
 static int link_get(const void *request, struct nl_header req, uint32_t port, void *response, size_t capacity) {

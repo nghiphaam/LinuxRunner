@@ -14,6 +14,7 @@
 #include "fs/poll.h"
 #include "fs/real.h"
 #include "fs/errqueue.h"
+#include "fs/uevent.h"
 
 #include "fs/sockrestart.h"
 extern const struct fd_ops socket_fdops;
@@ -70,6 +71,34 @@ static void poll_drain_notify(struct poll *poll) {
 #endif
 }
 
+void poll_interrupt(struct poll *poll) {
+    poll_notify(poll);
+}
+
+bool poll_fd_announces(struct fd *fd) {
+    if (fd->ops->poll_announces) return true;
+    if (fd->ops == &socket_fdops) return !uevent_socket(fd);
+    return fd->ops->poll == realfs_poll && fd->type != S_IFCHR && fd->type != S_IFBLK;
+}
+
+// Whether this poll may sleep until something happens. Not if a member has to
+// be asked or if the host was not told to watch for input or output.
+static bool poll_may_sleep(struct poll *poll) {
+    struct poll_fd *pf;
+    list_for_each_entry(&poll->poll_fds, pf, fds) {
+        if (pf->oneshot_fired || !pf->fd->ops->poll) continue;
+        if (!poll_fd_announces(pf->fd)) return false;
+        if (!pf->fd->ops->poll_announces && !(pf->types & (POLL_READ | POLL_WRITE))) return false;
+    }
+    return true;
+}
+
+static void waiting_poll_set(struct poll *poll) {
+    lock(&current->waiting_cond_lock);
+    current->waiting_poll = poll;
+    unlock(&current->waiting_cond_lock);
+}
+
 // lock order: fd, then poll
 
 struct poll *poll_create() {
@@ -96,6 +125,7 @@ struct poll *poll_create() {
         return ERR_PTR(error);
     }
     poll->waiters = 0;
+    poll->long_sleepers = 0;
     list_init(&poll->epoll_link);
     poll->epoll_epoch = 0; poll->epoll_height = 0;
     poll->notify_pipe[0] = -1;
@@ -375,6 +405,7 @@ bool poll_has_ready(struct poll *poll) {
         if (pf->types & POLL_EDGETRIGGERED) events &= ~pf->triggered_types;
         if (events) { ready = true; break; }
     }
+    if (ready && poll->long_sleepers > 0) poll_notify(poll);
     unlock(&poll->lock);
     return ready;
 }
@@ -397,6 +428,10 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
 
     // Notifications cannot extend a finite call beyond its monotonic deadline.
     int res = 0;
+    unsigned round = 0;
+    // Before the first look at the pending signals below: a signal after that
+    // look leaves a notification in this poll, whether it sleeps yet or not.
+    waiting_poll_set(poll_);
     while (true) {
         poll_observe_backend(poll_);
         // check if any fds are ready
@@ -477,14 +512,16 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
         list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
             sockrestart_begin_listen_wait(poll_fd->fd);
         }
+        bool may_sleep = poll_may_sleep(poll_);
+        if (may_sleep) poll_->long_sleepers++;
         unlock(&poll_->lock);
         int err;
         int saved_errno;
         struct real_poll_event e[4];
-        // Preserve the existing signal/group-exit recheck cap. Compute the
-        // remaining budget on every wake, including notifications that did not
-        // produce readiness; do not reset or subtract nominal whole seconds.
-        struct timespec bounded_timeout = {.tv_sec = 1, .tv_nsec = 0};
+        // Compute the remaining budget on every wake, including notifications
+        // that did not produce readiness; do not reset or subtract nominal
+        // whole seconds.
+        struct timespec bounded_timeout = may_sleep ? idle_wait(&round, 1000000000) : (struct timespec) {.tv_sec = 1};
         struct timespec remaining;
         struct timespec *wait_timeout = &bounded_timeout;
         if (timeout) {
@@ -492,13 +529,14 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             if (now.tv_sec > deadline.tv_sec ||
                 (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
                 lock(&poll_->lock);
+                if (may_sleep) poll_->long_sleepers--;
                 list_for_each_entry(&poll_->poll_fds, poll_fd, fds) sockrestart_end_listen_wait(poll_fd->fd);
                 break;
             }
             remaining.tv_sec = deadline.tv_sec - now.tv_sec;
             remaining.tv_nsec = deadline.tv_nsec - now.tv_nsec;
             if (remaining.tv_nsec < 0) { remaining.tv_nsec += 1000000000; remaining.tv_sec--; }
-            if (remaining.tv_sec < 1) wait_timeout = &remaining;
+            if (remaining.tv_sec < bounded_timeout.tv_sec) wait_timeout = &remaining;
         }
         current->blocking = true;
         do {
@@ -506,6 +544,9 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             saved_errno = errno;  // save immediately before anything clobbers it
         } while (saved_errno == EINTR && sockrestart_should_restart_listen_wait());
         current->blocking = false;
+        lock(&poll_->lock);
+        if (may_sleep) poll_->long_sleepers--;
+        unlock(&poll_->lock);
         // Only update last_unblocked_ns when actual events were received.
         // Timeout returns (err==0) don't count as real progress — the poll_wait
         // loop is just cycling. This prevents the deadlock detector from being
@@ -552,8 +593,12 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
     }
 
     poll_->waiters--;
+    // This thread may have taken the notification of something it leaves for
+    // others (level-triggered), or of more than fitted in its answer.
+    if (res > 0 && poll_->long_sleepers > 0) poll_notify(poll_);
 
     unlock(&poll_->lock);
+    waiting_poll_set(NULL);
     return res;
 }
 

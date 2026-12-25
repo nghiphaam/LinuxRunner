@@ -189,6 +189,7 @@ struct task *task_create_(struct task *parent) {
     if (parent != NULL) {
         *task = *parent;
         userns_retain(task->userns);
+        seccomp_retain(task->seccomp);
         // A new task gets its own pids; sys_clone attaches namespaces.
         task->pidns = NULL;
         memset(task->ns_chain, 0, sizeof(task->ns_chain));
@@ -199,7 +200,9 @@ struct task *task_create_(struct task *parent) {
     }
     task->pid = pid->id;
     task->capture_shm = NULL; // explicitly retained by clone(CLONE_THREAD) only
-    task->start_ticks = get_uptime().uptime_ticks * 100;
+    // Whole seconds made ps and top show short commands at several hundred % CPU.
+    struct uptime_info uptime = get_uptime();
+    task->start_ticks = uptime.uptime_ticks * 100 + uptime.uptime_nsec / 10000000;
     task->diagnostic_faults = task->diagnostic_resolved_faults = 0;
     task->diagnostic_fault_ns = task->diagnostic_fault_address = 0;
     task->diagnostic_memory_stage = 0;
@@ -302,6 +305,8 @@ void task_destroy(struct task *task) {
 
     userns_release(task->userns);
     task->userns = NULL;
+    seccomp_release(task->seccomp);
+    task->seccomp = NULL;
     pidns_detach(task);
     // Zero the struct to poison stale `current` references, then defer the
     // actual free. This way if a leaked pthread is still running, it will
@@ -359,6 +364,20 @@ __attribute__((constructor)) static void mem_writer_waiting_install(void) {
     wrlock_writer_waiting_hook = mem_writer_waiting;
 }
 
+static _Atomic bool low_power;
+void task_set_low_power(bool on) {
+    atomic_store_explicit(&low_power, on, memory_order_relaxed);
+}
+// Each thread changes its own class, at its next pass through the main loop.
+static inline void task_follow_power(bool *applied) {
+    bool wanted = atomic_load_explicit(&low_power, memory_order_relaxed);
+    if (__builtin_expect(wanted == *applied, 1)) return;
+    *applied = wanted;
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(wanted ? QOS_CLASS_UTILITY : QOS_CLASS_DEFAULT, 0);
+#endif
+}
+
 void task_run_current() {
     ipc_capture_shm_enter_current();
     // Publish the real host owner even for PID 1 running on the calling thread.
@@ -380,7 +399,9 @@ void task_run_current() {
     pthread_cleanup_push(task_run_tlb_cleanup, tlb);
     guest_profile_register(tlb, current->tgid);
 
+    bool power_applied = false;
     while (true) {
+        task_follow_power(&power_applied);
         // Check for group exit before entering JIT — this catches threads
         // returning from blocking host syscalls (futex, nanosleep, etc.)
         // that were interrupted by SIGUSR1 from do_exit_group.

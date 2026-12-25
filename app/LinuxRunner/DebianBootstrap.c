@@ -328,7 +328,7 @@ package_error:
         "for d in /var/lib/pacman/local/*/; do\n"
         " [ -f \"$d/install\" ] || continue\n"
         " v=$(sed -n '/^%VERSION%$/{n;p;q}' \"$d/desc\")\n"
-        " ( . \"$d/install\"; command -v post_install >/dev/null 2>&1 && post_install \"$v\" ) >/dev/null 2>&1 || echo \"ARCH_INIT: post_install failed: $d\"\n"
+        " ( . \"$d/install\"; ! command -v post_install >/dev/null 2>&1 || post_install \"$v\" ) >/dev/null 2>&1 || echo \"ARCH_INIT: post_install failed: $d\"\n"
         "done\n"
         "echo 'ARCH_INIT: pacman download sandbox'\n"
         "# pacman 7 confines its download process with Landlock and seccomp; LinuxRunner\n"

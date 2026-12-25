@@ -167,6 +167,11 @@ case "$mode" in
         if ! { have i3 && have dmenu_run; }; then nix_install "i3" $i3_packages || support_fail PROFILE i3-packages; fi
         have i3 && have xterm && have dmenu_run || support_fail PROFILE i3-missing
         echo 'PROFILE: i3=PASS';;
+    mode-ssh)
+        # SSH Mode: OpenSSH from the system or from nixpkgs (modes.sh starts it).
+        have sshd || nix_install "SSH server" openssh || support_fail PROFILE ssh-packages
+        have sshd || support_fail PROFILE sshd-missing
+        echo 'PROFILE: mode-ssh=PASS';;
     accounts) have useradd && have passwd && echo 'PROFILE: accounts=PASS' || support_fail PROFILE account-tools-missing;;
     vulkan)
         # Vulkan (Venus) and Zink: Nix's Mesa ships the virtio Vulkan driver;

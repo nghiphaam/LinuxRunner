@@ -33,7 +33,7 @@ static int proc_show_stat(struct proc_entry *UNUSED(entry), struct proc_data *bu
 
     // calculate btime (boot time in seconds since epoch) by subtracting uptime from current time
     struct uptime_info uptime = get_uptime();
-    struct timespec uptime_ts = {.tv_sec = uptime.uptime_ticks, .tv_nsec = 0};
+    struct timespec uptime_ts = {.tv_sec = uptime.uptime_ticks, .tv_nsec = uptime.uptime_nsec};
     struct timespec boot_time = timespec_subtract(timespec_now(CLOCK_REALTIME), uptime_ts);
     proc_printf(buf, "btime %ld\n", boot_time.tv_sec);
 
@@ -91,6 +91,7 @@ static int proc_show_meminfo(struct proc_entry *UNUSED(entry), struct proc_data 
 #endif
     show_kb(buf, "MemTotal:       ", usage.total);
     show_kb(buf, "MemFree:        ", usage.free);
+    show_kb(buf, "MemAvailable:   ", usage.free); // no page cache to reclaim
     show_kb(buf, "MemShared:      ", 0);
     // a bunch of fields busybox top expects to see.
     show_kb(buf, "Shmem:          ", 0);
@@ -109,7 +110,8 @@ static int proc_show_meminfo(struct proc_entry *UNUSED(entry), struct proc_data 
 static int proc_show_uptime(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     struct uptime_info uptime_info = get_uptime();
     unsigned long uptime = uptime_info.uptime_ticks;
-    proc_printf(buf, "%lu.00 %lu.00\n", uptime, uptime);
+    unsigned hundredths = uptime_info.uptime_nsec / 10000000;
+    proc_printf(buf, "%lu.%02u %lu.%02u\n", uptime, hundredths, uptime, hundredths);
     return 0;
 }
 
@@ -274,8 +276,16 @@ static struct proc_children proc_sys_kernel_children = PROC_CHILDREN({
     {"random", S_IFDIR, .children = &proc_sys_kernel_random_children},
     {"version", .show = proc_sys_version},
 });
+static int proc_sys_inotify_events(struct proc_entry *UNUSED(entry), struct proc_data *buf) { proc_printf(buf, "16384\n"); return 0; }
+static int proc_sys_inotify_limit(struct proc_entry *UNUSED(entry), struct proc_data *buf) { proc_printf(buf, "1048576\n"); return 0; }
+static struct proc_children proc_sys_fs_inotify_children = PROC_CHILDREN({
+    {"max_queued_events", .show = proc_sys_inotify_events},
+    {"max_user_instances", .show = proc_sys_inotify_limit},
+    {"max_user_watches", .show = proc_sys_inotify_limit},
+});
 static struct proc_children proc_sys_fs_children = PROC_CHILDREN({
     {"file-max", .show = proc_sys_file_max},
+    {"inotify", S_IFDIR, .children = &proc_sys_fs_inotify_children},
     {"nr_open", .show = proc_sys_nr_open},
 });
 static struct proc_children proc_sys_children = PROC_CHILDREN({
@@ -288,6 +298,24 @@ static int proc_readlink_thread_self(struct proc_entry *UNUSED(entry), char *buf
     return 0;
 }
 
+// There are no block devices, swap areas or disk counters: empty tables, as
+// Linux shows then. Tools that open them unconditionally (vmstat, swapon,
+// iostat) used to fail.
+static int proc_show_diskstats(struct proc_entry *UNUSED(entry), struct proc_data *UNUSED(buf)) { return 0; }
+static int proc_show_partitions(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "major minor  #blocks  name\n\n");
+    return 0;
+}
+static int proc_show_swaps(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n");
+    return 0;
+}
+static int proc_show_vmstat(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "nr_free_pages %lu\n", (unsigned long) (get_mem_usage().free / 4096));
+    proc_printf(buf, "pgpgin 0\npgpgout 0\npswpin 0\npswpout 0\n");
+    return 0;
+}
+
 // Forward declaration for /proc/net
 extern struct proc_children proc_net_children;
 
@@ -295,18 +323,22 @@ extern struct proc_children proc_net_children;
 struct proc_dir_entry proc_root_entries[] = {
     {"cmdline", .show = proc_show_cmdline},
     {"cpuinfo", .show = proc_show_cpuinfo},
+    {"diskstats", .show = proc_show_diskstats},
     {"filesystems", .show = proc_show_filesystems},
     {"ish", S_IFDIR, .children = &proc_ish_children},
     {"loadavg", .show = proc_show_loadavg},
     {"meminfo", .show = proc_show_meminfo},
     {"mounts", .show = proc_show_mounts},
     {"net", S_IFDIR, .children = &proc_net_children},
+    {"partitions", .show = proc_show_partitions},
     {"self", S_IFLNK, .readlink = proc_readlink_self},
     {"stat", .show = proc_show_stat},
     {"sys", S_IFDIR, .children = &proc_sys_children},
+    {"swaps", .show = proc_show_swaps},
     {"thread-self", S_IFLNK, .readlink = proc_readlink_thread_self},
     {"uptime", .show = proc_show_uptime},
     {"version", .show = proc_show_version},
+    {"vmstat", .show = proc_show_vmstat},
 };
 #define PROC_ROOT_LEN sizeof(proc_root_entries)/sizeof(proc_root_entries[0])
 

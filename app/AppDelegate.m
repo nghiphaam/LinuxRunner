@@ -427,6 +427,52 @@ void SyncHostname(void) {
 #endif
 
 #if !ISH_LINUX && defined(LINUXRUNNER)
+// Replaces a file by renaming, so no program sees half of it. Never through a
+// symlink, and not when the content is already there.
+static BOOL writeGuestFile(NSString *path, NSString *content) {
+    NSData *bytes = [content dataUsingEncoding:NSUTF8StringEncoding];
+    struct statbuf before;
+    if (generic_statat(AT_PWD, path.UTF8String, &before, false) >= 0) {
+        if (!S_ISREG(before.mode)) return NO;
+        if (before.size == bytes.length) {
+            struct fd *input = generic_open(path.UTF8String, O_RDONLY_ | O_NOFOLLOW_, 0);
+            if (IS_ERR(input)) return NO;
+            NSMutableData *data = [NSMutableData dataWithLength:before.size];
+            ssize_t n = input->ops->read(input, data.mutableBytes, data.length);
+            fd_close(input);
+            if (n == (ssize_t) bytes.length && [data isEqualToData:bytes]) return YES;
+        }
+    }
+    NSString *temporary = [path stringByAppendingFormat:@".%@", NSUUID.UUID.UUIDString];
+    struct fd *output = generic_open(temporary.UTF8String, O_WRONLY_ | O_CREAT_ | O_EXCL_ | O_NOFOLLOW_, 0644);
+    if (IS_ERR(output)) return NO;
+    size_t written = 0;
+    while (written < bytes.length) {
+        ssize_t n = output->ops->write(output, (const char *) bytes.bytes + written, bytes.length - written);
+        if (n <= 0) break;
+        written += n;
+    }
+    fd_close(output);
+    if (written == bytes.length && generic_renameat(AT_PWD, temporary.UTF8String, AT_PWD, path.UTF8String) == 0) return YES;
+    generic_unlinkat(AT_PWD, temporary.UTF8String);
+    return NO;
+}
+
+// A UTF-8 locale for every login (su, ssh, a new shell) in every distribution.
+static void configureGuestLocale(void) {
+    NSURL *support = [NSBundle.mainBundle URLForResource:@"GUISupport" withExtension:@"bundle"];
+    NSString *script = support ? [NSString stringWithContentsOfURL:[support URLByAppendingPathComponent:@"locale-profile.sh"] encoding:NSUTF8StringEncoding error:nil] : nil;
+    struct statbuf stat;
+    // "zz": after the distribution's own locale scripts there.
+    if (script.length && generic_statat(AT_PWD, "/etc/profile.d", &stat, true) >= 0 && S_ISDIR(stat.mode))
+        writeGuestFile(@"/etc/profile.d/zz-linuxrunner-locale.sh", script);
+    // Debian and Kali: PAM reads this for shells that have no profile.d, and
+    // their images have none. An existing file, also an empty one, is kept.
+    if (generic_statat(AT_PWD, "/etc/debian_version", &stat, true) >= 0 && generic_statat(AT_PWD, "/etc/default", &stat, true) >= 0 &&
+        generic_statat(AT_PWD, "/etc/default/locale", &stat, false) == _ENOENT)
+        writeGuestFile(@"/etc/default/locale", @"LANG=C.UTF-8\n");
+}
+
 // uname reports the configured host name (often "iPhone"), while a rootfs may
 // only map "linuxrunner". sudo resolves uname's name, not /etc/hostname.
 // Preserve user mappings and replace only our own marked alias. Never replace
@@ -522,6 +568,7 @@ static void configureGuestHostAlias(void) {
     current = pid_get_task(1);
 #ifdef LINUXRUNNER
     configureGuestHostAlias();
+    configureGuestLocale();
 #endif
     struct fd *fd = generic_open("/etc/resolv.conf", O_WRONLY_ | O_CREAT_ | O_TRUNC_, 0666);
     if (!IS_ERR(fd)) {

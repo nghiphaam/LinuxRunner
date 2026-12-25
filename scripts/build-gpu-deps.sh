@@ -73,14 +73,14 @@ if [[ ${VIRGL_ONLY:-0} != 1 ]]; then
 rm -rf "$work/libepoxy" && cp -R "$GPU_DEPS/libepoxy" "$work/libepoxy"
 (cd "$work/libepoxy" && git apply "$OLDPWD/scripts/gpu/libepoxy-ios-process-image.patch")
 meson setup --wipe "$work/epoxy-build" "$work/libepoxy" --cross-file "$work/cross.txt" --prefix="$out" \
-    -Degl=yes -Dglx=no -Dx11=false -Dtests=false -Ddocs=false >/dev/null
-ninja -C "$work/epoxy-build" install >/dev/null
+    -Degl=yes -Dglx=no -Dx11=false -Dtests=false -Ddocs=false
+ninja -C "$work/epoxy-build" install
 fi
 rm -rf "$work/virglrenderer" && cp -R "$GPU_DEPS/virglrenderer" "$work/virglrenderer"
 (cd "$work/virglrenderer" && git apply "$OLDPWD/scripts/gpu/virglrenderer-angle-zero-border.patch" &&
     git apply "$OLDPWD/scripts/gpu/virglrenderer-gles-wrap-fallback.patch")
 PKG_CONFIG_LIBDIR=$out/lib/pkgconfig meson setup --wipe "$work/virgl-build" "$work/virglrenderer" --cross-file "$work/cross.txt" \
-    --prefix="$out" -Dplatforms=egl -Dvenus=false -Dvideo=false -Dtests=false >/dev/null
-ninja -C "$work/virgl-build" install >/dev/null
+    --prefix="$out" -Dplatforms=egl -Dvenus=false -Dvideo=false -Dtests=false
+ninja -C "$work/virgl-build" install
 printf 'virglrenderer %s\nlibepoxy %s\nangle %s\n' "$VIRGL_REV" "$EPOXY_REV" "$ANGLE_REV" > "$out/REVISIONS"
 ls -la "$out/lib"

@@ -85,7 +85,8 @@ static ssize_t unix_stream_send_fitting(struct fd *, struct msghdr *, int, bool)
 static bool unix_send_may_block(struct fd *, int);
 
 static bool fd_is_netlink_stub(struct fd *fd) {
-    return fd != NULL && fd->ops == &socket_fdops && fd->socket.domain == AF_NETLINK_ && fd->socket.protocol == NETLINK_ROUTE_;
+    return fd != NULL && fd->ops == &socket_fdops && fd->socket.domain == AF_NETLINK_ &&
+        (fd->socket.protocol == NETLINK_ROUTE_ || fd->socket.protocol == NETLINK_SOCK_DIAG_);
 }
 static bool netlink_port_used(uint32_t port, struct fd *except) {
     struct fd *fd;
@@ -136,7 +137,8 @@ static int netlink_stub_reply(struct fd *fd, const void *req, size_t size) {
     fd->socket.netlink_bound = true;
     uint32_t port = fd->socket.netlink_port;
     unlock(&netlink_lock);
-    int len = netlink_snapshot(req, size, port, reply, NETLINK_SNAPSHOT_SIZE);
+    int len = fd->socket.protocol == NETLINK_SOCK_DIAG_ ? netlink_no_diagnostics(req, size, port, reply, NETLINK_SNAPSHOT_SIZE) :
+        netlink_snapshot(req, size, port, reply, NETLINK_SNAPSHOT_SIZE);
     if (len < 0) { free(reply); return len; }
     struct lr_netlink_replies *entry = malloc(sizeof(*entry) + len);
     if (!entry) { free(reply); return _ENOMEM; }
@@ -288,7 +290,7 @@ static int netlink_recvfrom(struct fd *sock, addr_t buf_addr, size_t size, int f
     return flags & MSG_TRUNC_ ? n : (int) copied;
 }
 static fd_t netlink_stub_socket(dword_t type, dword_t protocol) {
-    if (protocol != NETLINK_ROUTE_) return _EPROTONOSUPPORT;
+    if (protocol != NETLINK_ROUTE_ && protocol != NETLINK_SOCK_DIAG_) return _EPROTONOSUPPORT;
     if ((type & SOCKET_TYPE_MASK) != SOCK_RAW_ && (type & SOCKET_TYPE_MASK) != SOCK_DGRAM_)
         return _ESOCKTNOSUPPORT;
     if (type & ~(SOCKET_TYPE_MASK | SOCK_NONBLOCK_ | SOCK_CLOEXEC_)) return _EINVAL;
@@ -317,6 +319,12 @@ static fd_t netlink_stub_socket(dword_t type, dword_t protocol) {
 
 static lock_t peer_lock = LOCK_INITIALIZER;
 
+// Every open guest socket except route-netlink and uevent ones. Only
+// sock_info_each and the two places that add and remove take this lock, and
+// nothing else is locked inside it: /proc/net cannot deadlock with the rest.
+static lock_t all_sockets_lock = LOCK_INITIALIZER;
+static struct list all_sockets = LIST_INITIALIZER(all_sockets);
+
 static fd_t sock_fd_create(int sock_fd, int domain, int type, int protocol, struct fd **retained) {
     if (retained) *retained = NULL;
     struct fd *fd = adhoc_fd_create(&socket_fdops);
@@ -326,7 +334,12 @@ static fd_t sock_fd_create(int sock_fd, int domain, int type, int protocol, stru
     }
     // Ownership of sock_fd is consumed on every path. f_install releases the
     // complete description (and its native socket) if the guest table is full.
-    fd->stat.mode = S_IFSOCK | 0666;
+    static _Atomic unsigned long next_inode = 100000;
+    fd->stat.mode = S_IFSOCK | 0777;
+    fd->stat.inode = next_inode++; // "socket:[N]" in /proc/pid/fd, as in /proc/net
+    fd->stat.uid = current->euid;
+    fd->stat.gid = current->egid;
+    fd->stat.nlink = 1;
     fd->real_fd = sock_fd;
     fd->socket.domain = domain;
     fd->socket.type = type & SOCKET_TYPE_MASK;
@@ -337,6 +350,9 @@ static fd_t sock_fd_create(int sock_fd, int domain, int type, int protocol, stru
         lock_init(&fd->socket.unix_send_lock);
         list_init(&fd->socket.unix_scm);
     }
+    lock(&all_sockets_lock);
+    list_add_tail(&all_sockets, &fd->socket.all_link);
+    unlock(&all_sockets_lock);
     // Pin before publication: another CLONE_FILES thread can close/reuse the
     // installed guest slot as soon as f_install drops the table lock.
     if (retained) fd_retain(fd);
@@ -878,6 +894,15 @@ int_t sys_accept(fd_t sock_fd, addr_t sockaddr_addr, addr_t sockaddr_len_addr) {
 
     struct sockaddr_max_ sockaddr;
     int client;
+    // Sleep where a signal always ends it. In the host's accept, one that came
+    // just before the call was lost, and the thread hung until a connection.
+    int host_flags = fcntl(sock->real_fd, F_GETFL, 0), listening = 0;
+    socklen_t listening_size = sizeof(listening);
+    if (host_flags >= 0 && !(host_flags & O_NONBLOCK) &&
+            getsockopt(sock->real_fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &listening_size) == 0 && listening) {
+        int waited = sock_wait_readable(sock->real_fd);
+        if (waited < 0) return waited;
+    }
     do {
         sockrestart_begin_listen_wait(sock);
         errno = 0;
@@ -1182,6 +1207,7 @@ static int sock_wait_for(int real_fd, short events, int timeout_opt) {
     long start_ms = monotonic_ms();
     long deadline_ms = (timeout_ms > 0) ? (start_ms + timeout_ms) : 0;
     bool slow_logged = false;
+    unsigned round = 0;
     for (;;) {
         if (current->exiting || current->group->doing_group_exit)
             return _EINTR;
@@ -1193,10 +1219,9 @@ static int sock_wait_for(int real_fd, short events, int timeout_opt) {
                 return _EINTR;
         }
 
-        // Keep this shorter than exit_group's safety-valve window so helper
-        // threads blocked in recv/recvmsg can observe SIGKILL/exiting and
-        // leave cleanly instead of being detached as leaked host threads.
-        int poll_ms = 50;
+        // host_poll ends with SIGKILL too, so exit_group never waits for this.
+        struct timespec limit = idle_wait(&round, 50000000);
+        int poll_ms = limit.tv_sec * 1000 + limit.tv_nsec / 1000000;
         if (deadline_ms > 0) {
             long remaining = deadline_ms - monotonic_ms();
             if (remaining <= 0) {
@@ -1210,7 +1235,7 @@ static int sock_wait_for(int real_fd, short events, int timeout_opt) {
 
         struct pollfd pfd = { .fd = real_fd, .events = events };
         current->blocking = true;
-        int pr = poll(&pfd, 1, poll_ms);
+        int pr = host_poll(&pfd, 1, poll_ms);
         int saved_errno = errno;
         current->blocking = false;
         if (current->exiting || current->group->doing_group_exit)
@@ -2790,6 +2815,9 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
 
 static int sock_close(struct fd *fd) {
     if (uevent_socket(fd)) uevent_close(fd);
+    lock(&all_sockets_lock);
+    if (!list_null(&fd->socket.all_link)) list_remove(&fd->socket.all_link);
+    unlock(&all_sockets_lock);
     static _Thread_local unsigned trace_closed;
     if (g_trace_syscalls && fd->socket.domain == AF_LOCAL_ && trace_closed++ < 128)
         printk("UNIX_FD_CLOSE tid=%d native=%d kind=%d\n", current->pid, fd->real_fd, fd->socket.type);
@@ -2937,6 +2965,56 @@ static int sock_poll(struct fd *fd) {
     }
     unlock(&peer_lock);
     return events;
+}
+
+// TCP state in Linux numbers (1 established ... 10 listen, 11 closing).
+static int socket_tcp_state(int real_fd) {
+#ifdef __APPLE__
+    static const unsigned char linux_state[] = {7, 10, 2, 3, 1, 8, 4, 11, 9, 5, 6}; // by TCPS_*
+    struct tcp_connection_info info;
+    socklen_t size = sizeof(info);
+    if (getsockopt(real_fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) == 0 && info.tcpi_state < sizeof(linux_state))
+        return linux_state[info.tcpi_state];
+#else
+    struct tcp_info info;
+    socklen_t size = sizeof(info);
+    if (getsockopt(real_fd, IPPROTO_TCP, TCP_INFO, &info, &size) == 0)
+        return info.tcpi_state;
+#endif
+    return 7;
+}
+
+void sock_info_each(int domain, int type, void (*callback)(const struct sock_info *, void *), void *context) {
+    lock(&all_sockets_lock);
+    struct fd *fd;
+    list_for_each_entry(&all_sockets, fd, socket.all_link) {
+        if (fd->socket.domain != domain || (type && fd->socket.type != type)) continue;
+        struct sock_info info = {.type = fd->socket.type, .protocol = fd->socket.protocol,
+            .uid = fd->stat.uid, .inode = fd->stat.inode};
+        int on = 0;
+        socklen_t size = sizeof(on);
+        info.listening = getsockopt(fd->real_fd, SOL_SOCKET, SO_ACCEPTCONN, &on, &size) == 0 && on;
+        if (domain == AF_LOCAL_) {
+            info.name_len = fd->socket.unix_name_len <= sizeof(info.name) ? fd->socket.unix_name_len : 0;
+            memcpy(info.name, fd->socket.unix_name, info.name_len);
+            size = sizeof(info.remote);
+            info.connected = !info.listening && getpeername(fd->real_fd, (struct sockaddr *) &info.remote, &size) == 0;
+        } else {
+            size = sizeof(info.local);
+            if (getsockname(fd->real_fd, (struct sockaddr *) &info.local, &size) < 0) continue;
+            size = sizeof(info.remote);
+            info.connected = getpeername(fd->real_fd, (struct sockaddr *) &info.remote, &size) == 0;
+            if (!info.connected) {
+                memset(&info.remote, 0, sizeof(info.remote));
+                info.remote.ss_family = info.local.ss_family;
+            }
+            info.state = fd->socket.type == SOCK_STREAM_ ? socket_tcp_state(fd->real_fd) : info.connected ? 1 : 7;
+        }
+        int pending = 0;
+        if (!info.listening && ioctl(fd->real_fd, FIONREAD, &pending) == 0 && pending > 0) info.receive_queue = pending;
+        callback(&info, context);
+    }
+    unlock(&all_sockets_lock);
 }
 
 const struct fd_ops socket_fdops = {

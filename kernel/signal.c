@@ -52,6 +52,7 @@ static int signalfd_setflags(struct fd *fd, dword_t flags);
 static const struct fd_ops signalfd_ops = {
     .read = signalfd_read,
     .poll = signalfd_poll,
+    .poll_announces = true,
     .close = signalfd_close,
     .getflags = signalfd_getflags,
     .setflags = signalfd_setflags,
@@ -111,6 +112,10 @@ static int deliver_signal_unlocked(struct task *task, int sig, struct siginfo_ i
 
     if (sigset_has(task->blocked & ~task->waiting, sig) && signal_is_blockable(sig)) {
         notify(&task->pause);
+        // A signalfd reports blocked signals.
+        lock(&task->waiting_cond_lock);
+        if (task->waiting_poll != NULL) poll_interrupt(task->waiting_poll);
+        unlock(&task->waiting_cond_lock);
         return 0;
     }
 
@@ -122,15 +127,28 @@ static int deliver_signal_unlocked(struct task *task, int sig, struct siginfo_ i
         // must release the sighand lock while going insane, to avoid a deadlock
         unlock(&task->sighand->lock);
         // Wake up the target thread's condvar wait.
-        // We don't acquire waiting_lock (the associated mutex) because:
-        // 1. It may be held by the target thread inside pthread_cond_wait,
-        //    and spinning on it blocks the condvar from returning.
-        // 2. pthread_cond_broadcast() is safe without the mutex — worst case
-        //    is a spurious wakeup, which wait_for() handles via re-checking.
-        lock(&task->waiting_cond_lock);
-        if (task->waiting_cond != NULL)
+        // The target holds waiting_lock from publishing waiting_cond until it
+        // really waits, so a broadcast before that is lost. Holding the lock
+        // (or finding that this thread already does) proves that it waits. The
+        // lock may also be somebody else's for a while: broadcast anyway and
+        // try again, but never insist, the target may be past its wait.
+        for (int attempt = 0; attempt < 32; attempt++) {
+            lock(&task->waiting_cond_lock);
+            if (task->waiting_poll != NULL)
+                poll_interrupt(task->waiting_poll); // stays set until collected
+            if (task->waiting_cond == NULL) {
+                unlock(&task->waiting_cond_lock);
+                break;
+            }
+            lock_t *waiting_lock = task->waiting_lock;
+            bool taken = trylock(waiting_lock) == 0;
+            bool sure = taken || pthread_equal(waiting_lock->owner, pthread_self());
             notify(task->waiting_cond);
-        unlock(&task->waiting_cond_lock);
+            if (taken) unlock(waiting_lock);
+            unlock(&task->waiting_cond_lock);
+            if (sure) break;
+            sched_yield();
+        }
         lock(&task->sighand->lock);
     }
     return 0;
@@ -1391,10 +1409,10 @@ static int kill_task(struct task *task, dword_t sig, int code) {
 
 static int kill_group(pid_t_ pgid, dword_t sig, int code) {
     struct pid *pid = pid_get(pgid);
-    if (pid == NULL) {
-        unlock(&pids_lock);
+    // The caller unlocks pids_lock (it was unlocked here too, which released
+    // it under whichever thread had just taken it). A pid need not be a group.
+    if (pid == NULL || list_empty(&pid->pgroup))
         return _ESRCH;
-    }
     struct tgroup *tgroup;
     int err = _EPERM;
     list_for_each_entry(&pid->pgroup, tgroup, pgroup) {

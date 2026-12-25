@@ -2019,15 +2019,23 @@ static NSString *DesktopDegradedNotice(NSString *state){
     if(!_desktopMode||[NSUserDefaults.standardUserDefaults boolForKey:@"LinuxRunnerGUIDisableDirectScanout"])return;
     dispatch_source_t timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_queue_create("dev.linuxrunner.direct-scanout",DISPATCH_QUEUE_SERIAL));
     // 120 Hz polling: a new frame costs one copy; an unchanged one costs a lock.
+    // Every tick wakes the processor, so a still picture is looked at 30 times a
+    // second (the handler changes the rate) and a hidden one 5 times.
     dispatch_source_set_timer(timer,DISPATCH_TIME_NOW,NSEC_PER_SEC/120,NSEC_PER_MSEC);
     __weak typeof(self) weak=self;__weak LRRFBClient *thisClient=client;__weak dispatch_source_t weakTimer=timer;
     __block NSMutableData *buffer=[NSMutableData dataWithLength:1920*1080*4];__block uint64_t serial=0;
     // Software desktops publish Xvfb's shared screen instead of a GPU scanout.
     NSURL *session=_sessionURL;__block LRSharedScreen *shared=nil;__block NSMutableData *sharedFrame=nil;
     __block unsigned ticks=0,quietTicks=0;__block uint16_t sharedWidth=0,sharedHeight=0;
+    __block unsigned rate=120;__block double changedAt=LRGUIClock();
+    void (^setRate)(unsigned)=^(unsigned hz){
+        dispatch_source_t source=weakTimer;if(hz==rate||!source)return;
+        rate=hz;dispatch_source_set_timer(source,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/hz),NSEC_PER_SEC/hz,NSEC_PER_SEC/hz/8);};
     dispatch_source_set_event_handler(timer,^{
         typeof(self) self=weak;if(!self||self.client!=thisClient)return;
-        if(self.appInBackground)return;   // nothing is shown; the return refreshes the whole frame
+        if(self.appInBackground){setRate(5);return;}   // nothing is shown; the return refreshes the whole frame
+        BOOL still=(serial||shared)&&!self.directScanoutForceFull&&LRGUIClock()-changedAt>0.5&&thisClient.secondsSinceInput>0.5;
+        setRate(still?30:shared?60:120);
         struct lr_scanout_frame frame;
         // A static desktop produces no new scanout frames. After the view was
         // cleared (Home, background) re-read the whole frame once instead of
@@ -2038,11 +2046,10 @@ static NSString *DesktopDegradedNotice(NSString *state){
         else if(!serial&&result!=-28){
             ticks++;
             // The session names its screen shortly after the X server started.
-            if(!shared){if(ticks%30)return;shared=[LRSharedScreen screenForSession:session];if(!shared)return;
-                dispatch_source_t source=weakTimer;if(source)dispatch_source_set_timer(source,DISPATCH_TIME_NOW,NSEC_PER_SEC/60,NSEC_PER_MSEC);}
+            if(!shared){if(ticks%30)return;shared=[LRSharedScreen screenForSession:session];if(!shared)return;setRate(60);}
             // 60 Hz while the picture changes or the user acts, 15 Hz once
             // both have been still for half a second (a comparison only reads).
-            if(!forceFull&&quietTicks>=30&&thisClient.secondsSinceInput>0.5&&ticks%4)return;
+            if(!forceFull&&quietTicks>=30&&thisClient.secondsSinceInput>0.5&&ticks%2)return;
             uint16_t w,h;[thisClient screenWidth:&w height:&h];
             LRSharedScreenLayout layout=shared.layout;size_t bytes;
             if(!lr_rfb_dimensions(w,h,&bytes))return;   // not connected yet
@@ -2057,13 +2064,13 @@ static NSString *DesktopDegradedNotice(NSString *state){
             LRFrameDamage damage=[shared updateFrame:sharedFrame.mutableBytes width:w height:h];
             if(whole){damage=(LRFrameDamage){0,0,w,h};sharedWidth=w;sharedHeight=h;self.directScanoutForceFull=NO;}
             if(!damage.width||!damage.height){quietTicks++;return;}
-            quietTicks=0;
+            quietTicks=0;changedAt=LRGUIClock();
             [self publishSharedFrame:sharedFrame width:w height:h damage:damage client:thisClient];
             return;
         }
         if(result==-28&&buffer.length<64*1024*1024){buffer.length=buffer.length*2;return;}   // ENOSPC: larger output
         if(result!=1||frame.width>UINT16_MAX||frame.height>UINT16_MAX)return;
-        serial=frame.serial;
+        serial=frame.serial;changedAt=LRGUIClock();
         if(forceFull){self.directScanoutForceFull=NO;frame.damage_x=0;frame.damage_y=0;frame.damage_width=frame.width;frame.damage_height=frame.height;}
         NSData *pixels=[NSData dataWithBytes:buffer.bytes length:(size_t)frame.width*frame.height*4];
         LRFrameDamage damage={(uint16_t)frame.damage_x,(uint16_t)frame.damage_y,(uint16_t)frame.damage_width,(uint16_t)frame.damage_height};

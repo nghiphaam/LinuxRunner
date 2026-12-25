@@ -87,8 +87,8 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     proc_printf(buf, "%ld ", (long)LR_TICKS(children.stime)); // children system time
 #undef LR_TICKS
 
-    proc_printf(buf, "%ld ", 20l); // priority (not adjustable)
-    proc_printf(buf, "%ld ", 0l); // nice (also not adjustable)
+    proc_printf(buf, "%d ", 20 + task->nice); // priority
+    proc_printf(buf, "%d ", task->nice);
     proc_printf(buf, "%ld ", list_size(&task->group->threads));
     proc_printf(buf, "%ld ", 0l); // itimer value (deprecated, always 0)
     proc_printf(buf, "%llu ", (unsigned long long)task->start_ticks);

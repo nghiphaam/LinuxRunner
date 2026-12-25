@@ -139,6 +139,7 @@ void LRSetDatalessMaterialization(void);
 // verifies it in /etc/shadow. Completion and progress run on the main thread.
 + (void)createLinuxUser:(NSString *)name password:(NSString *)password administrator:(BOOL)administrator
                progress:(void (^)(NSString *message))progress completion:(void (^)(NSError * _Nullable error))completion;
++ (NSString *)guestLocale;   // LANG for new terminals
 + (BOOL)accountToolsPresent;
 + (void)setLinuxPassword:(NSString *)name password:(NSString *)password progress:(void (^)(NSString *message))progress completion:(void (^)(NSError * _Nullable error))completion;
 + (void)prepareDesktopProfile:(void (^)(NSString *stage))progress completion:(void (^)(NSError * _Nullable error))completion;
@@ -174,6 +175,8 @@ void LRSetDatalessMaterialization(void);
 // Startup recovery (RuntimeBridge.m): safe mode after a failed start.
 + (void)prepareRecoveryAtLaunch;
 + (nullable NSArray<NSString *> *)nixosRootShellCommand;
+// A login shell for root where the image has no login (Manjaro ARM), else nil.
++ (nullable NSArray<NSString *> *)rootShellWithoutLoginCommand;
 + (nullable NSString *)safeModeReason;
 + (nullable NSDictionary *)lastHalt;
 + (BOOL)runtimeHalted;

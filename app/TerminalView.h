@@ -27,6 +27,8 @@ enum OverrideAppearance {
 @property (weak) IBOutlet UIInputView *inputAccessoryView;
 @property (weak) IBOutlet UIButton *controlKey;
 @property (weak, nullable) UIButton *altKey;   // latched Alt: next character is sent with an ESC prefix
+/// Sends a special key (enum lr_terminal_key) with the latched Ctrl and Alt.
+- (void)pressSpecialKey:(int)key modifiers:(unsigned)modifiers;
 
 @property (nonatomic) Terminal *terminal;
 

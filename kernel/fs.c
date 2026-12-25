@@ -10,6 +10,7 @@
 #include "kernel/fs.h"
 #include "fs/fd.h"
 #include "fs/path.h"
+#include "fs/inotify.h"
 #include "fs/dev.h"
 #include "fs/real.h"
 #define ISH_INTERNAL
@@ -560,6 +561,7 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size) {
         if (print_size > 100) print_size = 100;
         STRACE(" \"%.*s\"", print_size, buf);
     }
+    if (res > 0) inotify_note_fd(fd, IN_ACCESS_);
     fd_close(fd);
     return res;
 }
@@ -594,6 +596,7 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size) {
     } else {
         fd_close(fd); return _EBADF;
     }
+    if (res > 0) inotify_note_fd(fd, IN_MODIFY_);
     fd_close(fd);
     if (res > 0) runtime_capture_output(fd_no,buf,res);
     return res;
@@ -870,6 +873,7 @@ dword_t sys_pwrite(fd_t f, addr_t buf_addr, dword_t size, off_t_ off) {
         }
     }
     unlock(&fd->lock);
+    if (res > 0) inotify_note_fd(fd, IN_MODIFY_);
     free(buf);
     fd_close(fd);
     return res;
@@ -920,6 +924,7 @@ dword_t sys_pwritev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count, off_t_ o
     lock(&fd->lock);
     ssize_t res = fd_pwrite_buf(fd, buf, io_size, off);
     unlock(&fd->lock);
+    if (res > 0) inotify_note_fd(fd, IN_MODIFY_);
 
     free(buf);
     free(iovec);
@@ -1492,7 +1497,9 @@ static int generic_fsetattr(struct fd *fd, struct attr attr) {
     if (attr.type != attr_size)
         err = setattr_check(&stat, &attr);
     if (err < 0) return err;
-    return fd->mount->fs->fsetattr(fd, attr);
+    err = fd->mount->fs->fsetattr(fd, attr);
+    if (err >= 0) inotify_note_fd(fd, attr.type == attr_size ? IN_MODIFY_ : IN_ATTRIB_);
+    return err;
 }
 
 dword_t sys_fchmod(fd_t f, dword_t mode) {
@@ -1608,7 +1615,7 @@ dword_t sys_truncate64(addr_t path_addr, off_t_ size) {
     char path[MAX_PATH];
     if (user_read_string(path_addr, path, sizeof(path)))
         return _EFAULT;
-    return generic_setattrat(NULL, path, make_attr(size, size), true);
+    return generic_setattrat(AT_PWD, path, make_attr(size, size), true);
 }
 
 dword_t sys_ftruncate64(fd_t f, off_t_ size) {
@@ -1749,6 +1756,7 @@ dword_t sys_sendfile64(fd_t out_fd, fd_t in_fd, addr_t offset_addr, dword_t coun
         if (nwritten < 0)
             return total > 0 ? (dword_t) total : (dword_t) nwritten;
 
+        if (nwritten > 0) inotify_note_fd(out, IN_MODIFY_);
         total += nwritten;
         remaining -= nwritten;
         if (offset_addr != 0)
@@ -1838,6 +1846,7 @@ dword_t sys_copy_file_range(fd_t in_fd, addr_t in_off_addr, fd_t out_fd,
             if (nwritten < 0 && total == 0) return nwritten;
             break;
         }
+        if (nwritten > 0) inotify_note_fd(out, IN_MODIFY_);
         total += nwritten;
         remaining -= nwritten;
         if (nwritten < nread)

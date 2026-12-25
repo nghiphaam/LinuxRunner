@@ -206,16 +206,18 @@ static int futex_wait(addr_t uaddr, dword_t val, struct timespec *timeout,
                 ? INT64_MAX : base + (int64_t)timeout->tv_sec * 1000000000LL + timeout->tv_nsec;
         }
         current->blocking = true;
+        unsigned round = 0;
         while (!list_null(&wait.queue)) {
-            // Bounded waits retain signal/group-exit and mapping invalidation
-            // checks, including signals racing with wait_for's publication.
-            struct timespec interval = {.tv_nsec = 100000000};
+            // FUTEX_WAKE and signals end the wait; this only looks again
+            // whether the mapping still exists.
+            struct timespec interval = idle_wait(&round, 100000000);
             if (timeout) {
                 struct timespec now;
                 clock_gettime(clock, &now);
                 int64_t remain_ns = deadline_ns - ((int64_t)now.tv_sec * 1000000000LL + now.tv_nsec);
                 if (remain_ns <= 0) { err = _ETIMEDOUT; break; }
-                if (remain_ns < interval.tv_nsec) interval.tv_nsec = remain_ns;
+                if (remain_ns < interval.tv_sec * 1000000000LL + interval.tv_nsec)
+                    interval = (struct timespec) {.tv_sec = remain_ns / 1000000000, .tv_nsec = remain_ns % 1000000000};
             }
             if (current->group->doing_group_exit) { err = _EINTR; break; }
             int result = wait_for(&wait.cond, &futex_lock, &interval);
@@ -697,18 +699,20 @@ retry:
     list_add_tail(&s->queue, &wait.link); pi_contentions++;
     pi_trace(addr, cmd, before, word, 1, private, clock, deadline, started); pi_update_donations();
     current->blocking = true;
+    unsigned round = 0;
     while (!wait.granted && !wait.result) {
         if (pi_signal_pending()) { current->syscall_restart_always = true; result = _EINTR; break; }
-        struct timespec slice = {.tv_nsec = 100000000};
+        struct timespec slice = idle_wait(&round, 100000000);
         if (deadline) {
             struct timespec now; clock_gettime(clock, &now);
             if (now.tv_sec > deadline->tv_sec || (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)) { result = _ETIMEDOUT; break; }
-            if (deadline->tv_sec - now.tv_sec <= 1) {
+            if (deadline->tv_sec - now.tv_sec <= IDLE_WAIT_MAX_NS / 1000000000) {
                 int64_t ns = (deadline->tv_sec - now.tv_sec) * 1000000000LL + deadline->tv_nsec - now.tv_nsec;
-                if (ns < slice.tv_nsec) slice.tv_nsec = ns;
+                if (ns < slice.tv_sec * 1000000000LL + slice.tv_nsec)
+                    slice = (struct timespec) {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
             }
         }
-        int err = wait_for_ignore_signals(&wait.cond, &pi_lock, &slice);
+        int err = wait_for(&wait.cond, &pi_lock, &slice);
         (void)err; // spurious wakeups and clock changes recheck the predicate
     }
     current->blocking = false;

@@ -902,9 +902,6 @@ static dword_t exec_user_args(const char *filename, struct fd *executable,
     // mode=0: inject only if not present, mode=1: replace existing value
     static const struct { const char *kv; size_t prefix_len; int mode; } inject_envs[] = {
         { "PYTHONMALLOC=malloc", 13, 1 },      // FORCE bypass pymalloc arenas (mode=1: always replace)
-        { "NO_COLOR=1", 9, 0 },                // Disable color output
-        { "PIP_PROGRESS_BAR=off", 17, 0 },     // Disable pip progress bar
-        { "PYTHONDONTWRITEBYTECODE=1", 25, 0 }, // Skip .pyc generation to reduce allocs
         // Go async preemption sends SIGURG and reads/modifies mcontext at a
         // fixed offset. Our JIT delivers signals at gadget boundaries, not at
         // the exact interrupted instruction, so the PC in the signal frame is

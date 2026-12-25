@@ -1,7 +1,6 @@
 # Builds the unsigned IPA on GitHub's Macs with the repository's own scripts.
-#   push to main, pull request   IPA as an artifact of the run
-#   tag v<version>               the same, and a draft release with it
-#   Run workflow (manual)        full or interpreter variant
+#   Run workflow (manual)        IPA as an artifact of the run, full or interpreter variant
+#   tag v<version>               the full variant, and a draft release with it
 # The full variant has JIT and Metal. Its GPU libraries (ANGLE, virglrenderer)
 # take an hour or more to build the first time and are cached after that. When
 # GitHub has no Mac for a run, retry-build-ipa.yml asks again. Vulkan
@@ -11,11 +10,7 @@ name: Build IPA
 
 on:
   push:
-    branches: [main, master]
     tags: ['v*']
-    paths-ignore: ['**.md', 'docs/**', 'assets/**']
-  pull_request:
-    paths-ignore: ['**.md', 'docs/**', 'assets/**']
   workflow_dispatch:
     inputs:
       variant:
@@ -29,11 +24,12 @@ permissions:
 
 concurrency:
   group: build-ipa-${{ github.ref }}-${{ inputs.variant || 'full' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   XCODE: Xcode_27.2.app        # the SDK of the published releases
   PYTHON_VERSION: '3.13'
+  # Not meson 1.9.2: only that version refuses to configure libepoxy.
   PYTHON_TOOLS: meson==1.10.1 ninja==1.13.0 pyyaml==6.0.3
   HOMEBREW_NO_AUTO_UPDATE: '1'
   HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -87,6 +83,8 @@ jobs:
           # shellcheck disable=SC2086
           python3 -m pip install --disable-pip-version-check $PYTHON_TOOLS
           brew install lld
+          command -v pkg-config || brew install pkgconf
+          command -v cmake || brew install cmake
           rustup target add aarch64-apple-ios
 
       - name: Fetch pinned sources

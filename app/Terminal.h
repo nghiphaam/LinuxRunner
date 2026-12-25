@@ -26,8 +26,19 @@ struct tty;
 
 - (int)sendOutput:(const void *)buf length:(int)len;
 - (void)sendInput:(NSData *)input;
+/// Text from the clipboard: marked as pasted for programs that ask for it
+/// (bracketed paste), so a shell or editor does not run or reindent it.
+- (void)pasteText:(NSString *)text;
+/// A drag for the program: rows for a full-screen program or one that reads the mouse.
+- (void)scrollProgramBy:(CGFloat)dy at:(CGPoint)point began:(BOOL)began;
 
 - (NSString *)arrow:(char)direction;
+@property (readonly) BOOL applicationCursor;
+// Use KVO on this: a drag scrolls inside the program, there is no history to show.
+@property (readonly) BOOL programScrolls;
+- (void)clearScrollback;
+/// Text a keyboard is composing, drawn at the cursor; empty: none.
+- (void)showComposedText:(NSString *)text;
 
 // Make this terminal no longer be the singleton terminal with its type and number. Will happen eventually if all references go away, but sometimes you want it to happen now.
 - (void)destroy;

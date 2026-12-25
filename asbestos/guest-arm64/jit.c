@@ -4561,37 +4561,28 @@ static _Atomic uint64_t st_deferred, st_tiered;
 
 static void jit_translate_block(struct fiber_block *b, struct jit_units *U);
 
-static bool jit_defer(struct fiber_block *b, const struct jit_units *U) {
-    if (tier_entries <= 0 || pic_on || cm_on || !U->n)
-        return false;
-    struct pending *p = malloc(sizeof *p + U->n * sizeof p->u[0]);
-    if (!p)
-        return false;
+size_t jit_pending_room(const struct jit_units *U) {
+    return U ? (sizeof(struct pending) + U->n * sizeof(struct pending_unit) + 7) & ~(size_t) 7 : 0;
+}
+size_t jit_pending_build(addr_t addr, const struct jit_units *U, void *to) {
+    if (!U || !U->n || U->n > JIT_MAX_UNITS || !jit_defers())
+        return 0;
+    struct pending *p = to;
     p->n = U->n;
     for (unsigned i = 0; i < U->n; i++) {
         const struct jit_unit *u = &U->u[i];
-        if (u->end - u->start > UINT16_MAX) { free(p); return false; }
+        if (u->end - u->start > UINT16_MAX) return 0;
         p->u[i] = (struct pending_unit) {
             .start = u->start, .len = (uint16_t) (u->end - u->start), .n = u->n,
             .flags = (uint8_t) (u->follow | u->last << 1),
-            .pc = (int32_t) (int64_t) (u->pc - b->addr), .w = {u->w[0], u->w[1]},
+            .pc = (int32_t) (int64_t) (u->pc - addr), .w = {u->w[0], u->w[1]},
         };
-        if (b->addr + (int64_t) p->u[i].pc != u->pc) { free(p); return false; }
+        if (addr + (int64_t) p->u[i].pc != u->pc) return 0;
     }
-    b->jit_pending = p;
-    b->jit_first = b->code[0];
-    b->jit_countdown = tier_entries - 1;
-    b->code[0] = (unsigned long) gadget_jit_countdown;
-    atomic_fetch_add_explicit(&st_deferred, 1, memory_order_relaxed);
-    return true;
+    return jit_pending_room(U);
 }
 
 bool jit_defers(void) { return tier_entries > 0 && !pic_on && !cm_on; }
-size_t jit_pending_size(const struct fiber_block *b) {
-    const struct pending *p = b->jit_pending;
-    return p ? sizeof *p + p->n * sizeof p->u[0] : 0;
-}
-void jit_pending_copy(const struct fiber_block *b, void *to) { memcpy(to, b->jit_pending, jit_pending_size(b)); }
 void jit_pending_adopt(struct fiber_block *b, void *pending) {
     b->jit_pending = pending;
     b->jit_first = b->code[0];
@@ -4612,6 +4603,7 @@ void jit_tier_up(struct fiber_block *b, void *tlb_entries) {
         // both valid at every position; code[0] changes in one store.
         __atomic_store_n(&b->code[0], b->jit_first, __ATOMIC_RELEASE);
         if (s && !b->is_jetsam) {
+            a->native_blocks++;
             struct jit_units *U = &s->units;
             U->n = p->n;
             for (unsigned i = 0; i < p->n; i++) {
@@ -4642,8 +4634,7 @@ void jit_tier_up(struct fiber_block *b, void *tlb_entries) {
 void jit_block(struct fiber_block *b, struct jit_units *U) {
     if (!U || U->n > JIT_MAX_UNITS)
         return;
-    if (!jit_defer(b, U))
-        jit_translate_block(b, U);
+    jit_translate_block(b, U);
 }
 
 static void jit_translate_block(struct fiber_block *b, struct jit_units *U) {

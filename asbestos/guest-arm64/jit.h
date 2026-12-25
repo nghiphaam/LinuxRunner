@@ -71,9 +71,11 @@ void jit_step_end(struct jit_units *units, const struct jit_step *step,
 void jit_block(struct fiber_block *block, struct jit_units *units);
 // Templates (asbestos.c): what a new block still has to be translated from can
 // be copied to another address space's block for the same code.
+// Writes the units as the pending translation of a block at addr (at most
+// jit_pending_room() bytes, 8-aligned); 0: translate at once.
+size_t jit_pending_build(addr_t addr, const struct jit_units *units, void *to);
+size_t jit_pending_room(const struct jit_units *units);
 bool jit_defers(void);   // new blocks wait for their translation
-size_t jit_pending_size(const struct fiber_block *block);
-void jit_pending_copy(const struct fiber_block *block, void *to);
 void jit_pending_adopt(struct fiber_block *block, void *pending);   // in the block's own allocation
 
 // Tiering: a new block runs as gadgets until it has been entered often enough

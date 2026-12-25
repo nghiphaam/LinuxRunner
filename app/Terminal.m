@@ -21,7 +21,7 @@ typedef struct tty *tty_t;
 typedef struct linux_tty *tty_t;
 #endif
 
-@interface Terminal () <WKScriptMessageHandler> {
+@interface Terminal () <WKScriptMessageHandler, WKNavigationDelegate> {
 #if !ISH_LINUX
     lock_t _dataLock;
     cond_t _dataConsumed;
@@ -37,6 +37,16 @@ typedef struct linux_tty *tty_t;
 
 @property DelayedUITask *refreshTask;
 @property BOOL applicationCursor;
+@property BOOL programScrolls;
+@property BOOL bracketedPaste;
+// Input the program has not taken yet, main thread only
+@property (nonatomic) NSMutableData *pendingInput;
+// The latest output, to draw the terminal again when iOS ends the page's process
+@property (nonatomic) NSMutableData *history;
+@property (nonatomic) BOOL historyNeedsReplay;
+@property (nonatomic) NSUInteger pageGeneration;
+@property (nonatomic) NSDate *pageEnded;
+@property (nonatomic, copy) NSString *composedText;
 @property (nonatomic) NSUInteger windowSizeRequestID;
 @property (nonatomic) int lastWindowCols;
 @property (nonatomic) int lastWindowRows;
@@ -79,6 +89,8 @@ static NSString *LRTerminalBootstrapBackground(NSString *hex) {
 // that print a lot to about 1 MB/s.
 static const int BUF_SIZE = 1<<17;
 static const int BUF_CAPACITY = 1<<14;
+static const NSUInteger HISTORY_SIZE = 1<<18;
+static const NSUInteger PENDING_INPUT_MAX = 1<<23;
 
 static NSMapTable<NSNumber *, Terminal *> *terminals;
 static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
@@ -92,6 +104,8 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
 
         if (self = [super init]) {
             self.pendingData = [[NSMutableData alloc] initWithCapacity:BUF_CAPACITY];
+            self.pendingInput = [NSMutableData new];
+            self.history = [NSMutableData new];
             self.refreshTask = [[DelayedUITask alloc] initWithTarget:self action:@selector(refresh)];
 #if !ISH_LINUX
             lock_init(&_dataLock);
@@ -139,16 +153,43 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
             _webView.inspectable = YES;
         _webView.layer.drawsAsynchronously = YES;
         _webView.scrollView.scrollEnabled = NO;
-#if USE_XTERM_RENDERER
-        NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"xterm-term" withExtension:@"html"];
-#else
-        NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"term" withExtension:@"html"];
-#endif
-        // Give WebKit access to the containing bundle directory so the
-        // terminal frontend can load adjacent classic scripts and assets.
-        [_webView loadFileURL:xtermHtmlFile allowingReadAccessToURL:xtermHtmlFile.URLByDeletingLastPathComponent];
+        _webView.navigationDelegate = self;
+        [self loadPage];
     }
     return _webView;
+}
+
+- (void)loadPage {
+#if USE_XTERM_RENDERER
+    NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"xterm-term" withExtension:@"html"];
+#else
+    NSURL *xtermHtmlFile = [NSBundle.mainBundle URLForResource:@"term" withExtension:@"html"];
+#endif
+    // Give WebKit access to the containing bundle directory so the
+    // terminal frontend can load adjacent classic scripts and assets.
+    [_webView loadFileURL:xtermHtmlFile allowingReadAccessToURL:xtermHtmlFile.URLByDeletingLastPathComponent];
+}
+
+// iOS ends the web page's process to free memory, mostly while the app is in
+// the background. The shell keeps running; without this its terminal stayed
+// blank until the app was started again.
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    NSLog(@"terminal page process ended; loading it again");
+    self.loaded = NO;
+    self.pageGeneration++;
+    self.historyNeedsReplay = YES;
+    // Ended again right away: do not feed it the same output a third time.
+    if (self.pageEnded != nil && -self.pageEnded.timeIntervalSinceNow < 10)
+        self.history.length = 0;
+    self.pageEnded = [NSDate date];
+#if !ISH_LINUX
+    lock(&_dataLock);
+    _outputInProgress = NO;
+    unlock(&_dataLock);
+#else
+    @synchronized (self) { _outputInProgress = NO; }
+#endif
+    [self loadPage];
 }
 
 - (NSString *)bootstrapStyleJSONForNewWebView {
@@ -200,7 +241,10 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
     if ([message.name isEqualToString:@"load"]) {
         NSLog(@"terminal frontend loaded");
         self.loaded = YES;
-        [self.refreshTask schedule];
+        if (self.historyNeedsReplay)
+            [self replayHistory];
+        else
+            [self.refreshTask schedule];
         // make sure this setting works if it's set before loading
         self.enableVoiceOverAnnounce = self.enableVoiceOverAnnounce;
     } else if ([message.name isEqualToString:@"log"]) {
@@ -223,6 +267,10 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         NSString *property = body[0];
         if ([property isEqualToString:@"applicationCursor"] && [body[1] isKindOfClass:NSNumber.class])
             self.applicationCursor = [body[1] boolValue];
+        else if ([property isEqualToString:@"bracketedPaste"] && [body[1] isKindOfClass:NSNumber.class])
+            self.bracketedPaste = [body[1] boolValue];
+        else if ([property isEqualToString:@"wheelMode"] && [body[1] isKindOfClass:NSNumber.class])
+            self.programScrolls = [body[1] boolValue];
     }
 }
 
@@ -316,7 +364,21 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
     if (tty == NULL || input == nil)
         return;
 #if !ISH_LINUX
-    tty_input(tty, input.bytes, input.length, 0);
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self sendInput:input]; });
+        return;
+    }
+    // The tty holds 4 KB. What does not fit waits here in order: the rest of a
+    // longer paste used to be lost.
+    const char *bytes = input.bytes;
+    if (input.length == 1 && (*bytes == 3 || *bytes == 0x1c || *bytes == 0x1a))
+        _pendingInput.length = 0;   // Ctrl-C, Ctrl-Z and SIGQUIT's key also stop a paste
+    if (_pendingInput.length + input.length > PENDING_INPUT_MAX)
+        return;
+    BOOL waiting = _pendingInput.length > 0;
+    [_pendingInput appendData:input];
+    if (!waiting)
+        [self sendPendingInput:0.005];
 #else
     async_do_in_workqueue(^{
         NSData *inputRef = input;
@@ -327,6 +389,121 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
         }
     });
 #endif
+}
+
+#if !ISH_LINUX
+- (void)sendPendingInput:(NSTimeInterval)delay {
+    if (_pendingInput.length == 0)
+        return;
+    tty_t tty;
+    @synchronized (self) {
+        tty = self->_tty;
+    }
+    if (tty == NULL) {
+        _pendingInput.length = 0;
+        return;
+    }
+    NSData *data = _pendingInput;
+    ssize_t taken = tty_input(tty, data.bytes, data.length, 0);
+    if (taken > 0) {
+        if ((NSUInteger) taken >= data.length)
+            _pendingInput.length = 0;
+        else
+            [_pendingInput replaceBytesInRange:NSMakeRange(0, taken) withBytes:NULL length:0];
+        delay = 0.005;
+    }
+    if (_pendingInput.length == 0)
+        return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf sendPendingInput:MIN(delay * 2, 0.25)];
+    });
+}
+#endif
+
+- (void)pasteText:(NSString *)text {
+    // Return, as typed; Windows and old Mac line ends count as one.
+    text = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\r"];
+    text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
+    if (self.bracketedPaste) {
+        // Text that contains the end mark could type commands after it.
+        text = [text stringByReplacingOccurrencesOfString:@"\x1b" withString:@""];
+        text = [NSString stringWithFormat:@"\x1b[200~%@\x1b[201~", text];
+    }
+    [self sendInput:[text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES]];
+}
+
+- (void)scrollProgramBy:(CGFloat)dy at:(CGPoint)point began:(BOOL)began {
+    if (!self.loaded || !isfinite(dy))
+        return;
+    [self.webView evaluateJavaScript:[NSString stringWithFormat:@"exports.wheel?.(%f,%f,%f,%@)", dy, point.x, point.y, began ? @"true" : @"false"] completionHandler:nil];
+}
+
+- (void)showComposedText:(NSString *)text {
+    if (!self.loaded || [self.composedText ?: @"" isEqualToString:text])
+        return;
+    self.composedText = text;
+    [self.webView callAsyncJavaScript:@"exports.setComposedText?.(text)" arguments:@{@"text": text} inFrame:nil
+                       inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+- (void)clearScrollback {
+    self.history.length = 0;
+    [self.webView evaluateJavaScript:@"exports.clearScrollback()" completionHandler:nil];
+}
+
+// Main thread. Keeps the end of the output, starting at a line.
+- (void)rememberOutput:(NSData *)data {
+    [_history appendData:data];
+    if (_history.length <= 2 * HISTORY_SIZE)
+        return;
+    NSUInteger cut = _history.length - HISTORY_SIZE;
+    const char *bytes = _history.bytes, *line = memchr(bytes + cut, '\n', HISTORY_SIZE);
+    if (line != NULL)
+        cut = line + 1 - bytes;
+    [_history replaceBytesInRange:NSMakeRange(0, cut) withBytes:NULL length:0];
+}
+
+- (void)replayHistory {
+    self.historyNeedsReplay = NO;
+#if !ISH_LINUX
+    lock(&_dataLock);
+    _outputInProgress = YES;
+    unlock(&_dataLock);
+#else
+    @synchronized (self) { _outputInProgress = YES; }
+#endif
+    NSUInteger generation = self.pageGeneration;
+    NSString *text = [[NSString alloc] initWithBytes:_history.bytes length:_history.length encoding:NSISOLatin1StringEncoding];
+    [self.webView callAsyncJavaScript:@"return exports.replay?.(data)" arguments:@{@"data": text ?: @""} inFrame:nil
+                       inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+        if (generation != self.pageGeneration)
+            return;
+        // A full-screen program draws its screen again when the size is set.
+        @synchronized (self) {
+            self->_lastWindowCols = 0;
+            self->_lastWindowRows = 0;
+        }
+        [self syncWindowSize];
+        [self outputDone];
+    }];
+}
+
+- (void)outputDone {
+    BOOL needsRefresh = NO;
+#if !ISH_LINUX
+    lock(&_dataLock);
+    _outputInProgress = NO;
+    needsRefresh = _pendingData.length > 0;
+    unlock(&_dataLock);
+#else
+    @synchronized (self) {
+        _outputInProgress = NO;
+        needsRefresh = _pendingData.length > 0;
+    }
+#endif
+    if (needsRefresh)
+        [self.refreshTask schedule];
 }
 
 - (NSString *)arrow:(char)direction {
@@ -374,6 +551,8 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
     }
 #endif
 
+    [self rememberOutput:data];
+    NSUInteger generation = self.pageGeneration;
     NSString *dataString = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSISOLatin1StringEncoding];
     // Passed as an argument: writing the text into JavaScript source had it
     // escaped, copied and compiled as a new program for every piece of output.
@@ -381,20 +560,9 @@ static NSMapTable<NSUUID *, Terminal *> *terminalsByUUID;
     // writer back instead of letting the backlog grow (exports.write).
     [self.webView callAsyncJavaScript:@"return exports.write(data)" arguments:@{@"data": dataString ?: @""} inFrame:nil
                        inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
-        BOOL needsRefresh = NO;
-#if !ISH_LINUX
-        lock(&self->_dataLock);
-        self->_outputInProgress = NO;
-        needsRefresh = self->_pendingData.length > 0;
-        unlock(&self->_dataLock);
-#else
-        @synchronized (self) {
-            self->_outputInProgress = NO;
-            needsRefresh = self->_pendingData.length > 0;
-        }
-#endif
-        if (needsRefresh)
-            [self.refreshTask schedule];
+        if (generation != self.pageGeneration)
+            return;   // that page is gone; the new one gets the output from history
+        [self outputDone];
         if (error != nil) {
             NSLog(@"error sending bytes to the terminal: %@", error);
             return;

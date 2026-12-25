@@ -5,12 +5,46 @@ User-visible changes follow Added / Changed / Fixed / Known Issues.
 ## [Unreleased]
 
 ### Changed
+- Battery, idle: every sleeping Linux thread used to wake the processor once a second, and one waiting for a lock or on a socket 10 to 20 times a second, to see whether it had missed something. Wake-ups can no longer be missed, so they sleep. SSH Mode with an idle Python program (24 threads) went from 109 wake-ups a second to 2; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md#battery).
+- Battery, active: heavy functions of the Linux programs no longer run instruction by instruction. The elliptic curves, ChaCha20 and Poly1305 of an SSH connection, SHA-3 (post-quantum key exchange), copying and filling memory, and what starts every program (looking up symbols, relocations) are recognised by their code, and the app runs its own compiled version on the processor directly, with and without JIT. Together with the next point, logging in over SSH needs 65% fewer processor instructions without JIT and 58% fewer with it, downloading 76% and 58%, typing 26% and 37%; short commands 10 to 19%. Covers OpenSSH, OpenSSL and glibc of every distribution offered; a program that is not recognised runs as before.
+- Battery, active: code that was decoded for one program is kept for the next from its first run on, up to 32 MB instead of 8 (less on devices with little memory, dropped under memory pressure).
+- iOS Low Power Mode: Linux runs on the processor's efficient cores while it is on.
+- Desktop: a picture that does not change is checked 30 times a second instead of 120 (60 for software desktops), and 5 times while the app is in the background.
 - SSH Mode and `ssh`: with JIT, sending files with AES-GCM needs about a quarter of the processor instructions it did, and a third without JIT; ChaCha20 (the default of most clients) 16% and 38% fewer. Logging in needs 24% fewer in both modes. Counted with a real SSH client and the app's sshd in an emulator on a PC, not timed on an iPhone; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md#ssh-and-terminal).
 - Interpreter (no JIT): vector, cryptographic, multiply, bit-field, conditional and indexed load/store instructions run without decoding their operands again. General programs need 9 to 20% fewer processor instructions, typing over SSH 15%, Vim 14%.
 - JIT: polynomial multiplication (PMULL), vector loads and stores with a register offset and LD1-LD4/ST1-ST4 are translated instead of being left to the interpreter.
 - `/proc/cpuinfo` lists the same CPU features as programs are given at start (PMULL, SHA-1, SHA-2 and CRC32 were missing), so programs that read it use the fast code too.
 
 ### Fixed
+- Ubuntu 26.04: `tail -f` never showed new lines, and `ls -l` in a directory with a named pipe never returned. File change notification (inotify) accepted watches but reported nothing; it is now implemented, so development servers, editors and `tail -f` on every distribution see changes made in Linux. Changes that iOS apps make in shared folders are still not reported.
+- Ubuntu: `localhost` did not resolve, because Ubuntu's image has an empty `/etc/hosts`. The missing entries are added at the next start; existing lines stay.
+- `ss`, `netstat`, `lscpu`, `vmstat` and `sysctl -a` showed nothing or failed. `/proc/net` lists the sockets of the Linux programs, with their process.
+- `nice` and `renice` failed. The value is kept, inherited and shown; it does not change how iOS shares the processor.
+- Programs were started with `NO_COLOR=1`, which switches colours off in many of them, and with `PYTHONDONTWRITEBYTECODE=1`, which made Python compile a program's own modules again at every start.
+- `truncate()` failed for a relative path. Signalling a process group that does not exist released an internal lock twice.
+- Terminal: programs that ask the terminal something got no answer. fish waited two seconds at every start and printed a warning; Vim did not learn what the terminal can do.
+- Terminal: a drag scrolls in Vim, `less`, `tmux`, `htop` and other full-screen programs, and a tap is a click where the program uses the mouse. Both did nothing.
+- Terminal: pasted text longer than 4 KB lost its end, and several pasted lines ran at once in shells and were reindented in editors (bracketed paste was missing). Ctrl-C stops a paste that is still being delivered.
+- Terminal: web addresses open with a tap, also when they wrap over several rows.
+- Terminal: emoji take two columns, as programs count them; the cursor was one column off after each.
+- Terminal: Home and End work in programs that switch the arrow keys to application mode. Ctrl and Alt in the key bar apply to the arrow keys (Ctrl-← moves by a word), and Ctrl-/ and Ctrl-_ work. Hardware keyboards: F1 to F12, Home, End, Page Up, Page Down, Delete, Shift-Tab and arrows with Shift, Ctrl or Alt.
+- Terminal: when iOS ended the terminal page's process to free memory, the terminal stayed blank although the shell was running. It now comes back with its latest output.
+- Terminal: Backspace at a password prompt, in `cat` or `read` removed half of an accented letter. Ctrl-W works there too. New terminals always have a UTF-8 locale.
+- Vietnamese and other accented typing in the terminal: Telex and VNI (and dead keys, autocorrect and dictation) change letters that were already typed, and the terminal ignored or garbled that. The terminal now keeps the text the keyboard is editing, sends the right Backspaces, and shows letters that are still being composed at the cursor.
+- Terminal: with Fira Code, two thirds of the Vietnamese letters came from another font with another width, and marks ran into each other. They now come from JetBrains Mono at the same width.
+- SSH Mode: accented letters showed as `??` and Backspace left half a letter when the client sent a language that is not installed, as phones and Macs do. Every connection now has a UTF-8 locale, with or without a login shell, and an unknown terminal type (Ghostty, kitty) falls back to xterm-256color.
+- openSUSE, Kali and Manjaro: a login (`su -`, SSH) had no UTF-8 locale. Every distribution now gets one if it has none; a language you set yourself is kept.
+- SSH Mode: with OpenSSH 10.4 and later (Arch, Kali, openSUSE, NixOS) every connection was closed at once, because the server insists on seccomp filters. They are now implemented for the actions it uses.
+- SSH Mode can be installed on openSUSE and NixOS.
+- openSUSE, Void, Gentoo and Manjaro: creating an administrator account stopped halfway and left it without a password. On Alpine it stopped before that.
+- openSUSE: `sudo` asked for root's password, which nobody has set; it asks for your own.
+- Manjaro: the root terminal did not open, because the image has no `login`; the first start skipped a step for lack of `sed`; there was no UTF-8 locale. The account step also installs what a terminal needs (`sed`, `tar`, `ps`, `less`, `nano`, …), and an upgrade to pacman 7 keeps downloads working.
+- Kali: root's profile fixed the terminal at 80 columns, so long lines wrapped in the wrong place.
+- Fedora: the machine identity stayed "uninitialized", which D-Bus does not accept.
+- Gentoo: administrator accounts install `sudo` from Gentoo's binary packages.
+- Arch: the first-start log reported failed install scripts for packages that have none.
+- A program waiting in `accept()` could miss a signal and hang until somebody connected, so stopping a server sometimes did nothing.
+- `signalfd` in `epoll` noticed a signal up to a second late, a closed terminal likewise.
 - Interpreter: CMTST on one 64-bit lane and the scalar shifts SRSHR, URSHR, SRSRA and URSRA ended the program with an illegal instruction.
 
 ## [1.1.4] — 2026-12-23 (Build 920)

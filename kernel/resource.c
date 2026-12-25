@@ -268,30 +268,45 @@ int_t sys_getcpu(addr_t cpu_addr, addr_t node_addr, addr_t UNUSED(tcache_addr)) 
     return 0;
 }
 
-static int nice_target(int_t which, pid_t_ who, bool write) {
+// Nice values are kept, inherited and reported as Linux does. Every guest
+// thread is a normal host thread, so they do not change how the host shares the
+// CPU; refusing them made `nice`, `renice` and scripts using them fail instead.
+// Returns the highest priority (lowest nice value) of the selected tasks.
+static int nice_target(int_t which, pid_t_ who, const int *set, int *lowest) {
     if (which < 0 || which > 2 || who < 0) return _EINVAL;
     if (which != 2) who = pid_arg(who); // PRIO_PROCESS/PRIO_PGRP ids are pids
     if (!who) who = which == 0 ? current->pid : which == 1 ? current->group->pgid : current->uid;
-    bool found = false; int result = 0;
+    bool found = false; int result = 0; *lowest = 19;
     lock(&pids_lock);
     for (unsigned pid = 1; pid <= MAX_PID; pid++) {
         struct task *task = pid_get_task(pid);
         if (!task || task->exiting) continue;
         if ((which == 0 && task->pid != who) || (which == 1 && task->group->pgid != who) || (which == 2 && task->uid != who)) continue;
         found = true;
-        if (write && !superuser() && current->euid != task->uid && current->euid != task->euid) { result = _EPERM; break; }
+        if (set) {
+            // As Linux: a task that may not be changed does not stop the others.
+            if (!superuser() && current->euid != task->uid && current->euid != task->euid) { result = _EPERM; continue; }
+            if (!superuser() && *set < task->nice) { result = _EACCES; continue; } // needs CAP_SYS_NICE
+            task->nice = *set;
+        }
+        if (task->nice < *lowest) *lowest = task->nice;
     }
     unlock(&pids_lock); return result ? result : found ? 0 : _ESRCH;
 }
 int_t sys_getpriority(int_t which, pid_t_ who) {
-    int err = nice_target(which, who, false); return err ? err : 20;
+    int nice, err = nice_target(which, who, NULL, &nice);
+    return err ? err : 20 - nice; // the system call's own encoding (40..1)
 }
 int_t sys_setpriority(int_t which, pid_t_ who, int_t prio) {
-    int err = nice_target(which, who, true); if (err) return err;
-    // All guest threads currently have nice 0. Never silently pretend to alter
-    // Linux fair-scheduler weights when only Darwin QoS donation is available.
-    return prio ? _EOPNOTSUPP : 0;
+    int nice, value = prio < -20 ? -20 : prio > 19 ? 19 : prio;
+    return nice_target(which, who, &value, &nice);
 }
+
+// No file access runs with an fsuid of its own: it is always the effective id.
+// Both calls return the previous value and report failure only through it, so
+// a caller that asks for another id and checks (PAM) sees that it did not change.
+int_t sys_setfsuid(uid_t_ UNUSED(uid)) { return current->euid; }
+int_t sys_setfsgid(uid_t_ UNUSED(gid)) { return current->egid; }
 
 // LinuxRunner currently runs guest threads in a timeshare scheduling domain.
 // Do not report an unimplemented realtime policy as successfully activated.

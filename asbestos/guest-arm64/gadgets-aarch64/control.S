@@ -293,6 +293,7 @@ indirect_cache_dispatch:
     and x8, x8, #0x1f
     add x9, _cpu, #CPU_x0
     ldr x10, [x9, x8, lsl #3]   // x10 = return address (guest PC)
+return_to_x10:
     str x10, [_cpu, #CPU_pc]
 #ifndef DISABLE_RET_CACHE
     ubfx w12, w10, #4, #12
@@ -315,6 +316,52 @@ indirect_cache_dispatch:
 #endif
     and x10, x10, #0xffffffffffff
     b indirect_cache_dispatch
+
+/*
+ * A guest function the engine has its own version of (host_functions.c), at
+ * its first instruction. Done: returns to the guest's caller, or goes on after
+ * the replaced code. Refused: goes on with the next gadget, which starts the
+ * guest's own code.
+ * Code stream: [gadget addr][number of the function][guest address after it]
+ */
+.gadget host_function
+    ldp x8, x9, [_pc], #16
+    save_c
+    stp x19, x20, [sp, #-0x50]!   // for host_function_faulted
+    stp x21, x22, [sp, #0x10]
+    stp x23, x24, [sp, #0x20]
+    stp x25, x26, [sp, #0x30]
+    stp x27, x28, [sp, #0x40]
+    mov x0, _cpu
+    sub x1, _tlb, #TLB_entries
+    mov x2, x8
+    mov x3, x9
+    mov x4, sp
+    bl NAME(host_function_call)
+    add sp, sp, #0x50
+    str x0, [sp]                  // comes back as x0
+    restore_c
+    cbz w0, 2f
+    cmp w0, #1
+    b.ne 1f
+    ldr x10, [_cpu, #(CPU_x0 + 30*8)]
+    b return_to_x10
+1:  ldur x10, [_pc, #-8]
+    str x10, [_cpu, #CPU_pc]
+    b indirect_cache_dispatch
+2:  gret
+// The signal handler comes here, with sp as passed to host_function_call, when
+// guest memory went away under it (a mapped file was cut short).
+.global NAME(host_function_faulted)
+NAME(host_function_faulted):
+    ldp x21, x22, [sp, #0x10]
+    ldp x23, x24, [sp, #0x20]
+    ldp x25, x26, [sp, #0x30]
+    ldp x27, x28, [sp, #0x40]
+    ldp x19, x20, [sp], #0x50
+    str xzr, [sp]
+    restore_c
+    gret
 
 /*
  * BR through the block cache.

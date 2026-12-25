@@ -11,6 +11,13 @@ exec 9>/var/lib/linuxrunner/fedora-initialize.lock
 flock -x 9
 . /etc/os-release
 [ "$ID" = fedora ] || { echo 'FEDORA_INIT: FAIL wrong distribution'; exit 1; }
+# The image says "uninitialized" and leaves this to systemd's first boot; D-Bus
+# and others need a real identity. Also for older installations.
+if ! grep -qx '[0-9a-f]\{32\}' /etc/machine-id 2>/dev/null; then
+    rm -f /etc/machine-id.new
+    od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > /etc/machine-id.new; echo >> /etc/machine-id.new
+    chmod 0444 /etc/machine-id.new; mv /etc/machine-id.new /etc/machine-id
+fi
 if [ -f /var/lib/linuxrunner/initialized ] && command -v awk >/dev/null 2>&1; then exit 0; fi
 # Revalidate an older first-start checkpoint that predates the required tools.
 # Only LinuxRunner's own readiness record moves; package metadata stays intact.

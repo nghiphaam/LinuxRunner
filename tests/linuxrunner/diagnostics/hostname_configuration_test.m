@@ -11,5 +11,10 @@ int main(void) {@autoreleasepool {
  assert(LRHostsForName(original,@"injected\n192.0.2.3 nope")==nil);
  assert(LRHostsForName(original,@"")==nil);
  assert([LRHostsForName(@"127.0.0.1 localhost",@"iPhone") containsString:@"localhost\n127.0.1.1"]);
- puts("HOSTNAME_CONFIGURATION_PASS own alias update, idempotence, existing mappings retained, injection refused");
+ // Ubuntu Base: /etc/hosts exists and is empty.
+ NSString *empty=LRHostsForName(@"",@"iPhone");
+ assert([empty hasPrefix:@"127.0.0.1 localhost\t"]&&[empty containsString:@"\n::1 localhost "]&&[empty containsString:@"\n127.0.1.1 iPhone\t"]);
+ assert([LRHostsForName(empty,@"iPhone") isEqual:empty]&&![LRHostsForName(empty,@"iPad") containsString:@"iPhone"]);
+ assert([LRHostsForName([@"192.0.2.9 nas\n" stringByAppendingString:empty],@"iPhone") hasPrefix:@"192.0.2.9 nas\n127.0.0.1 localhost\t"]);
+ puts("HOSTNAME_CONFIGURATION_PASS own alias update, idempotence, existing mappings retained, localhost always present, injection refused");
 }return 0;}

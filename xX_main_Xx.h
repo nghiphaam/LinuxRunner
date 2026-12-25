@@ -208,9 +208,7 @@ do_exec:
         static const char *inject_vars[] = {
             "GODEBUG=asyncpreemptoff=1",  // Disable Go async preemption
             "GOMAXPROCS=2",               // Limit Go thread count
-            "NO_COLOR=1",                 // Disable color output
             "PYTHONMALLOC=malloc",        // Bypass pymalloc arenas
-            "PYTHONDONTWRITEBYTECODE=1",  // Skip .pyc generation
         };
         for (size_t vi = 0; vi < sizeof(inject_vars)/sizeof(inject_vars[0]); vi++) {
             // Check if already present (search by prefix up to '=')

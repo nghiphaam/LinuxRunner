@@ -5,7 +5,9 @@
 // enabled (ISH_SOFTWARE_DRM=1); nothing here describes host hardware.
 #include <string.h>
 #include <sys/stat.h>
+#include <stdio.h>
 #include "fs/proc.h"
+#include "platform/platform.h"
 
 #define LINK(fn, target) static int fn(struct proc_entry *UNUSED(entry), char *buf) { strcpy(buf, target); return 0; }
 LINK(class_card0, "../../devices/platform/linuxrunner-drm/drm/card0")
@@ -99,8 +101,39 @@ static struct proc_children devices_platform_children = PROC_CHILDREN({
     {"linuxrunner-drm", S_IFDIR, .children = &platform_device_children},
     {"linuxrunner-virtio-gpu", S_IFDIR, .children = &virtio_device_children},
 });
+// The processors /proc/cpuinfo lists: lscpu stopped at once without them.
+static int cpu_kernel_max(struct proc_entry *UNUSED(entry), struct proc_data *buf) { proc_printf(buf, "255\n"); return 0; }
+static int cpu_range(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    unsigned count = platform_guest_cpu_count();
+    if (count > 1) proc_printf(buf, "0-%u\n", count - 1);
+    else proc_printf(buf, "0\n");
+    return 0;
+}
+static void cpu_getname(struct proc_entry *entry, char *buf) { sprintf(buf, "cpu%d", entry->fd); }
+static struct proc_children cpu_files = PROC_CHILDREN({
+    {"kernel_max", .show = cpu_kernel_max},
+    {"online", .show = cpu_range},
+    {"possible", .show = cpu_range},
+    {"present", .show = cpu_range},
+});
+static struct proc_children cpu_none = {0};
+static struct proc_dir_entry cpu_dir = {NULL, S_IFDIR, .getname = cpu_getname, .children = &cpu_none};
+static bool cpu_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
+    if (*index < cpu_files.count)
+        next_entry->meta = &cpu_files.entries[*index];
+    else if (*index - cpu_files.count < platform_guest_cpu_count())
+        *next_entry = (struct proc_entry) {&cpu_dir, .fd = (int) (*index - cpu_files.count)};
+    else
+        return false;
+    (*index)++;
+    return true;
+}
+static struct proc_children devices_system_children = PROC_CHILDREN({
+    {"cpu", S_IFDIR, .readdir = cpu_readdir},
+});
 static struct proc_children devices_children = PROC_CHILDREN({
     {"platform", S_IFDIR, .children = &devices_platform_children},
+    {"system", S_IFDIR, .children = &devices_system_children},
 });
 static struct proc_children class_drm_children = PROC_CHILDREN({
     {"card0", S_IFLNK, .readlink = class_card0},

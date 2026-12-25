@@ -2,6 +2,7 @@
 #include "util/list.h"
 #include "kernel/fs.h"
 #include "fs/inode.h"
+#include "fs/inotify.h"
 #include "debug.h"
 
 lock_t inodes_lock = LOCK_INITIALIZER;
@@ -20,6 +21,10 @@ static struct inode_data *inode_get_data(struct mount *mount, ino_t ino) {
             return inode;
     }
     return NULL;
+}
+
+bool inode_is_open(struct mount *mount, ino_t ino) {
+    return inode_get_data(mount, ino) != NULL;
 }
 
 struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
@@ -76,6 +81,7 @@ void inode_release(struct inode_data *inode) {
         list_remove(&inode->chain);
         if (inode->orphan_pending && inode->mount->fs->inode_orphaned)
             inode->mount->fs->inode_orphaned(inode->mount, inode->number);
+        inotify_inode_released(inode->mount, inode->number);
         unlock(&inodes_lock);
         mount_release(inode->mount);
         free(inode);

@@ -58,7 +58,7 @@ desktop_port() {
 write_status() {
     {
         if have xrdp; then echo rdp_installed=1; fi
-        if [ -x /usr/sbin/sshd ]; then echo ssh_installed=1; fi
+        if sshd_path >/dev/null; then echo ssh_installed=1; fi
         agents=
         for command in claude codex opencode; do have "$command" && agents="$agents $command"; done
         echo "agents=${agents# }"
@@ -159,12 +159,27 @@ EOF
     echo "MODES: rdp=PASS port=$rdp_port desktop_vnc_port=$port"
 }
 
+# sshd must be started by its full path. /usr/sbin first; NixOS has it in a profile.
+sshd_path() { if [ -x /usr/sbin/sshd ]; then echo /usr/sbin/sshd; else command -v sshd; fi; }
 start_ssh() {
-    [ -x /usr/sbin/sshd ] || { echo 'MODES: ssh=FAIL reason=not-installed'; return 1; }
+    sshd=$(sshd_path) || { echo 'MODES: ssh=FAIL reason=not-installed'; return 1; }
     alive ssh && kill "$(cat "$state/ssh.pid")" 2>/dev/null
     mkdir -p /run/sshd && chmod 755 /run/sshd
-    ssh-keygen -A >/dev/null 2>&1
-    setsid nohup /usr/sbin/sshd -D -e -p "$ssh_port" -o PermitRootLogin=no -o PasswordAuthentication=yes \
+    mkdir -p /etc/ssh; ssh-keygen -A >/dev/null 2>&1
+    [ ! -d /nix/store ] || { mkdir -p /var/empty && chmod 755 /var/empty; }   # sshd's empty folder; systemd makes it on NixOS
+    # A UTF-8 locale for every connection, also "ssh host command", where no
+    # profile runs. Clients send names that are not installed here (LC_ALL and
+    # LC_CTYPE from a phone or a Mac); accented letters then broke.
+    ssh_lang=
+    for f in /etc/locale.conf /etc/default/locale; do
+        [ -n "$ssh_lang" ] || ssh_lang=$(sed -n 's/^[[:space:]]*LANG=//p' "$f" 2>/dev/null | tail -n 1 | tr -dc 'A-Za-z0-9_.@-')
+    done
+    if have locale; then [ "$(LC_ALL=$ssh_lang locale charmap 2>/dev/null)" = UTF-8 ] || ssh_lang=; fi
+    # NixOS without its own SSH service has no configuration, account or key folder.
+    [ -e /etc/ssh/sshd_config ] || [ -e /usr/etc/ssh/sshd_config ] || set -- -f /dev/null
+    getent passwd sshd >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /run/sshd --shell /bin/false sshd >/dev/null 2>&1
+    setsid nohup "$sshd" "$@" -D -e -p "$ssh_port" -o PermitRootLogin=no -o PasswordAuthentication=yes \
+        -o "SetEnv=LANG=${ssh_lang:-C.UTF-8} LC_ALL= LC_CTYPE=" \
         -o PidFile="$state/sshd.pid" > "$state/ssh.log" 2>&1 < /dev/null &
     echo $! > "$state/ssh.pid"
     sleep 2

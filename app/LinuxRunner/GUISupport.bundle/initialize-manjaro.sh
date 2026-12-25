@@ -6,6 +6,52 @@ set -u
 umask 022
 mkdir -p /tmp /run /var/lib/linuxrunner /var/cache/pacman/pkg /var/log /root
 chmod 1777 /tmp
+# pacman 7 confines downloads with Landlock and seccomp, which LinuxRunner does
+# not implement yet; use pacman's documented switches (downloads stay signed).
+# The image has pacman 6, which does not know them: the hook runs when an
+# upgrade brings pacman 7. No sed here: the image does not have it. Also for
+# installations made by older versions.
+if [ ! -f /etc/pacman.d/hooks/linuxrunner-sandbox.hook ]; then
+    mkdir -p /etc/pacman.d/hooks /usr/local/lib/linuxrunner
+    cat > /usr/local/lib/linuxrunner/pacman-sandbox <<'SCRIPT'
+#!/bin/sh
+# LinuxRunner: pacman 7's download sandbox needs kernel features that are not here.
+version=$(pacman -Q pacman) || exit 0
+version=${version#pacman } version=${version#*:}
+case "$version" in
+    [0-6].*) exit 0;;
+    7.0.*) options=DisableSandbox;;
+    *) options='DisableSandboxFilesystem DisableSandboxSyscalls';;
+esac
+for option in $options; do
+    grep -q "^[[:space:]]*$option[[:space:]]*$" /etc/pacman.conf && continue
+    printf '\n[options]\n%s\n' "$option" >> /etc/pacman.conf
+done
+SCRIPT
+    chmod 755 /usr/local/lib/linuxrunner/pacman-sandbox
+    cat > /etc/pacman.d/hooks/linuxrunner-sandbox.hook <<'HOOK'
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = pacman
+[Action]
+Description = Adjusting pacman for LinuxRunner...
+When = PostTransaction
+Exec = /usr/local/lib/linuxrunner/pacman-sandbox
+HOOK
+    /usr/local/lib/linuxrunner/pacman-sandbox
+fi
+# The image has no UTF-8 locale at all (its C library should bring C.UTF-8):
+# accented letters broke. localedef puts it in the locale archive, where it
+# cannot conflict with a file of a later glibc package.
+if [ "$(LC_ALL=C.UTF-8 locale charmap 2>/dev/null)" != UTF-8 ]; then
+    mkdir -p /usr/lib/locale
+    # bsdcat (pacman's own libarchive): the image has no gzip for localedef.
+    bsdcat /usr/share/i18n/charmaps/UTF-8.gz > /tmp/linuxrunner-UTF-8 && localedef -i C -f /tmp/linuxrunner-UTF-8 C.UTF-8 2>/dev/null
+    rm -f /tmp/linuxrunner-UTF-8
+    [ "$(LC_ALL=C.UTF-8 locale charmap 2>/dev/null)" = UTF-8 ] || echo 'MANJARO_INIT: no UTF-8 locale'
+fi
 [ -f /var/lib/linuxrunner/initialized ] && exit 0
 . /etc/os-release
 case "$ID" in manjaro-arm|manjaro) ;; *) echo 'MANJARO_INIT: FAIL wrong distribution'; exit 1;; esac
@@ -28,10 +74,6 @@ fi
 # account step creates the user's own account.
 hash=$(grep '^root:' /etc/shadow | cut -d: -f2)
 case "$hash" in '!'*|'*'*) ;; *) passwd -l root >/dev/null 2>&1 && echo 'MANJARO_INIT: locked the empty root password';; esac
-echo 'MANJARO_INIT: pacman download sandbox'
-# pacman 7 confines downloads with Landlock and seccomp, which LinuxRunner does
-# not implement yet; use pacman's documented switches (downloads stay signed).
-sed -i -e 's/^#DisableSandboxFilesystem$/DisableSandboxFilesystem/' -e 's/^#DisableSandboxSyscalls$/DisableSandboxSyscalls/' /etc/pacman.conf
 grep -q '^Server' /etc/pacman.d/mirrorlist 2>/dev/null ||
     printf 'Server = https://mirror.manjaro.org/arm-stable/$repo/$arch\nServer = https://ftp.halifax.rwth-aachen.de/manjaro/arm-stable/$repo/$arch\n' > /etc/pacman.d/mirrorlist
 echo 'MANJARO_INIT: certificates and pacman keyring'

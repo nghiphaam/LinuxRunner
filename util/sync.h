@@ -100,6 +100,21 @@ void cond_destroy(cond_t *cond);
 int must_check wait_for(cond_t *cond, lock_t *lock, struct timespec *timeout);
 // Same as wait_for, except it will never return _EINTR
 int wait_for_ignore_signals(cond_t *cond, lock_t *lock, struct timespec *timeout);
+// How long to sleep before looking again whether something was missed. Every
+// wait is ended by what it waits for or by a signal, so this is only a safety
+// net: it starts short and doubles, because an idle thread that wakes ten times
+// a second (and there are dozens) keeps the processor from sleeping.
+#define IDLE_WAIT_MAX_NS 10000000000LL
+static inline struct timespec idle_wait(unsigned *round, long long first_ns) {
+    long long ns = *round < 16 ? first_ns << *round : IDLE_WAIT_MAX_NS;
+    if (ns > IDLE_WAIT_MAX_NS) ns = IDLE_WAIT_MAX_NS;
+    if (*round < 16) ++*round;
+    return (struct timespec) {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
+}
+// poll(2) that a guest signal always ends (EINTR), also one that arrives just
+// before the call. Hold no locks.
+struct pollfd;
+int host_poll(struct pollfd *fds, unsigned count, int timeout_ms);
 // Wake up all waiters.
 void notify(cond_t *cond);
 // Wake up one waiter.
@@ -238,7 +253,7 @@ static inline void write_wrunlock(wrlock_t *lock) {
 }
 
 extern __thread sigjmp_buf unwind_buf;
-extern __thread bool should_unwind;
+extern __thread volatile bool should_unwind;
 static inline int sigunwind_start(void) {
     if (sigsetjmp(unwind_buf, 1)) {
         should_unwind = false;

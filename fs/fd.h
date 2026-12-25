@@ -119,6 +119,7 @@ struct fd {
             // Native Darwin poll reports HUP on a write-half-closed socket.
             unsigned unix_shutdown; // receive=1, send=2
             bool unix_peer_tracked;
+            struct list all_link; // every guest socket, for /proc/net (fs/sock.c)
         } socket;
 
         // See app/Pasteboard.m
@@ -162,6 +163,7 @@ struct fd {
     struct inode_data *inode;
     ino_t fake_inode;
     struct statbuf stat; // for adhoc fs
+    struct inotify_parent *inotify_parent; // kernel/inotify.c, watches_lock
     struct fd_sockrestart sockrestart; // argh
 
     // these are used for a variety of things related to the fd
@@ -224,6 +226,8 @@ static inline byte_t dirent_type_from_mode(mode_t_ mode) {
 #define LSEEK_END 2
 
 struct fd_ops {
+    // poll(): every change of readiness is announced with poll_wakeup.
+    bool poll_announces;
     // required for files
     // TODO make optional for non-files
     ssize_t (*read)(struct fd *fd, void *buf, size_t bufsize);

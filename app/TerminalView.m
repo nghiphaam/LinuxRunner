@@ -10,6 +10,8 @@
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
 #import "NSObject+SaneKVO.h"
+#import "LinuxRunner/TerminalKeys.h"
+#import "LinuxRunner/TypedText.h"
 
 #include <math.h>
 
@@ -33,18 +35,33 @@ struct rowcol {
 }
 @end
 
+// Places in LRTypedText's string.
+@interface LRTextPosition : UITextPosition
+@property (nonatomic) NSInteger offset;
+@end
+@implementation LRTextPosition
+@end
+@interface LRTextRange : UITextRange
+@property (nonatomic) NSRange range;
+@end
+@implementation LRTextRange
++ (instancetype)rangeWith:(NSRange)range { LRTextRange *result = [LRTextRange new]; result.range = range; return result; }
+- (UITextPosition *)positionAt:(NSUInteger)offset { LRTextPosition *result = [LRTextPosition new]; result.offset = offset; return result; }
+- (UITextPosition *)start { return [self positionAt:self.range.location]; }
+- (UITextPosition *)end { return [self positionAt:NSMaxRange(self.range)]; }
+- (BOOL)isEmpty { return self.range.length == 0; }
+@end
+
 @interface TerminalView () <UIEditMenuInteractionDelegate>
 
 @property (nonatomic) NSMutableArray<UIKeyCommand *> *keyCommands;
 @property ScrollbarView *scrollbarView;
 @property (nonatomic) BOOL terminalFocused;
 @property (nonatomic) BOOL updatingTerminalScroll;
+@property UIPanGestureRecognizer *programScrollGesture;
 @property UIEditMenuInteraction *terminalEditMenu API_AVAILABLE(ios(16.0));
 
-@property (nullable) NSString *markedText;
-@property (nullable) NSString *selectedText;
-@property UITextRange *markedRange;
-@property UITextRange *selectedRange;
+@property LRTypedText *typed;
 
 @property struct rowcol floatingCursor;
 @property CGSize floatingCursorSensitivity;
@@ -63,7 +80,7 @@ static NSString *LRTerminalBackground(NSString *hex) {
 }
 @implementation TerminalView
 @synthesize inputDelegate;
-@synthesize tokenizer;
+@synthesize tokenizer = _tokenizer;
 @synthesize canBecomeFirstResponder;
 
 - (void)awakeFromNib {
@@ -81,6 +98,15 @@ static NSString *LRTerminalBackground(NSString *hex) {
 #if USE_XTERM_RENDERER
     UILongPressGestureRecognizer *selectionGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(selectTerminalText:)];
     [self addGestureRecognizer:selectionGesture];
+    // Drags in vim, less, tmux and other full-screen programs scroll there.
+    // They used to do nothing: there is no history to move in such a program.
+    UIPanGestureRecognizer *programScroll = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrollProgram:)];
+    programScroll.maximumNumberOfTouches = 1;
+    if (@available(iOS 13.4, *))
+        programScroll.allowedScrollTypesMask = UIScrollTypeMaskAll;   // trackpad and mouse wheel
+    programScroll.enabled = NO;
+    [self addGestureRecognizer:programScroll];
+    self.programScrollGesture = programScroll;
     if (@available(iOS 16.0, *)) {
         self.terminalEditMenu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
         [self addInteraction:self.terminalEditMenu];
@@ -101,8 +127,7 @@ static NSString *LRTerminalBackground(NSString *hex) {
         });
     }];
 
-    self.markedRange = [UITextRange new];
-    self.selectedRange = [UITextRange new];
+    self.typed = [LRTypedText new];
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self
@@ -121,7 +146,9 @@ static NSString *LRTerminalBackground(NSString *hex) {
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
-    if (object == _terminal) {
+    if (object == _terminal && [keyPath isEqualToString:@"programScrolls"]) {
+        [self syncProgramScroll];
+    } else if (object == _terminal) {
         if (_terminal.loaded) {
             [self installTerminalView];
             [self _updateStyle];
@@ -134,15 +161,19 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 - (void)setTerminal:(Terminal *)terminal {
     if (_terminal) {
         [_terminal removeObserver:self forKeyPath:@"loaded"];
+        [_terminal removeObserver:self forKeyPath:@"programScrolls"];
         [self uninstallTerminalView];
     }
 
     _terminal = terminal;
-    self.selectedText = nil;
+    [self.typed reset];
+    self.typed.changedByUs = YES;
+    [self typedTextChanged];
     if (_terminal == nil)
         return;
     [self _updateStyle];
     [_terminal addObserver:self forKeyPath:@"loaded" options:NSKeyValueObservingOptionInitial context:nil];
+    [_terminal addObserver:self forKeyPath:@"programScrolls" options:NSKeyValueObservingOptionInitial context:nil];
     [self installTerminalView];
 }
 
@@ -347,6 +378,20 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
     }
 }
 
+- (void)syncProgramScroll {
+    BOOL program = self.terminal.programScrolls;
+    self.programScrollGesture.enabled = program;
+    self.scrollbarView.scrollEnabled = !program;
+}
+
+- (void)scrollProgram:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan && gesture.state != UIGestureRecognizerStateChanged)
+        return;
+    CGFloat dy = [gesture translationInView:self].y;
+    [gesture setTranslation:CGPointZero inView:self];
+    [self.terminal scrollProgramBy:dy at:[gesture locationInView:self.terminal.webView] began:gesture.state == UIGestureRecognizerStateBegan];
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     // Terminal output updates the indicator, not the user's scroll position.
     if (self.updatingTerminalScroll)
@@ -375,40 +420,103 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 // implementing these makes a keyboard pop up when this view is first responder
 
 - (void)insertText:(NSString *)text {
-    self.markedText = nil;
-
-    if (self.controlKey.highlighted)
-        self.controlKey.selected = YES;
-    if (self.controlKey.selected) {
-        if (!self.controlKey.highlighted)
-            self.controlKey.selected = NO;
-        if (text.length == 1)
-            return [self insertControlChar:[text characterAtIndex:0]];
-    }
-
     text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
+    if (text.length == 0)
+        return;
+    BOOL key = NO; // a key press, not text the keyboard may come back to
+    if ([self takeLatchedControl] && text.length == 1 && ![text isEqualToString:@"\r"]) {
+        int control = lr_terminal_control_character([text characterAtIndex:0]);
+        if (control < 0)
+            return;
+        unichar character = control;
+        text = [NSString stringWithCharacters:&character length:1];
+        key = YES;
+    }
     if (self.altKey.selected && text.length == 1) {
         self.altKey.selected = NO;
         [self.altKey sendActionsForControlEvents:UIControlEventValueChanged];
         text = [@"\x1b" stringByAppendingString:text];
+        key = YES;
     }
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-    [self.terminal sendInput:data];
+    if (key || [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        // Return, Tab, a control character: the line may be another one now.
+        NSString *composed = [self.typed commitMarked];
+        [self sendKeys:[composed stringByAppendingString:text]];
+        [self forgetTypedText];
+        return;
+    }
+    [self sendKeys:[self.typed insert:text]];
+    [self typedTextChanged];
 }
 
-- (void)insertControlChar:(char)ch {
-    if (strchr(controlKeys, ch) != NULL) {
-        if (ch == ' ') ch = '\0';
-        if (ch == '2') ch = '@';
-        if (ch == '6') ch = '^';
-        if (ch != '\0')
-            ch = toupper(ch) ^ 0x40;
-        [self.terminal sendInput:[NSData dataWithBytes:&ch length:1]];
+- (void)sendKeys:(NSString *)keys {
+    if (keys.length > 0)
+        [self.terminal sendInput:[keys dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES]];
+}
+
+// Anything but typing text can change the line in the program: a history entry,
+// a completion, another cursor position. What was typed before is not what
+// stands before the cursor any more, and the keyboard must not edit it.
+- (void)forgetTypedText {
+    [self.typed reset];
+    [self typedTextChanged];
+}
+
+- (void)typedTextChanged {
+    [self.terminal showComposedText:self.typed.markedString];
+    if (!self.typed.changedByUs)
+        return;
+    self.typed.changedByUs = NO;
+    [self.inputDelegate selectionWillChange:self];
+    [self.inputDelegate textWillChange:self];
+    [self.inputDelegate textDidChange:self];
+    [self.inputDelegate selectionDidChange:self];
+}
+
+- (BOOL)takeLatchedControl {
+    if (self.controlKey.highlighted)
+        self.controlKey.selected = YES;
+    if (!self.controlKey.selected)
+        return NO;
+    if (!self.controlKey.highlighted)
+        self.controlKey.selected = NO;
+    return YES;
+}
+
+- (void)insertControlChar:(unichar)ch {
+    int control = lr_terminal_control_character(ch);
+    if (control >= 0) {
+        char byte = control;
+        [self.terminal sendInput:[NSData dataWithBytes:&byte length:1]];
+        [self forgetTypedText];
     }
+}
+
+- (void)pressSpecialKey:(int)key modifiers:(unsigned)modifiers {
+    [self sendKeys:[self.typed commitMarked]];
+    [self forgetTypedText];
+    if ([self takeLatchedControl])
+        modifiers |= LR_KEY_CTRL;
+    if (self.altKey.selected) {
+        self.altKey.selected = NO;
+        modifiers |= LR_KEY_ALT;
+    }
+    char sequence[16];
+    int length = lr_terminal_key_sequence(sequence, key, modifiers, self.terminal.applicationCursor);
+    if (length > 0)
+        [self.terminal sendInput:[NSData dataWithBytes:sequence length:length]];
 }
 
 - (void)deleteBackward {
-    [self insertText:@"\x7f"];
+    if ([self takeLatchedControl] || self.altKey.selected) {
+        // Ctrl-Backspace and Alt-Backspace remove a word in shells and editors.
+        self.altKey.selected = NO;
+        [self sendKeys:@"\x1b\x7f"];
+        [self forgetTypedText];
+        return;
+    }
+    [self sendKeys:[self.typed deleteBackward]];
+    [self typedTextChanged];
 }
 
 - (BOOL)hasText {
@@ -417,32 +525,48 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 
 #pragma mark IME Input and Selection
 
+// Text a keyboard is still composing is drawn at the cursor and sent once it is
+// final: a program would take every intermediate step as input.
 - (void)setMarkedText:(nullable NSString *)markedText selectedRange:(NSRange)selectedRange {
-    self.markedText = markedText;
+    [self.typed setMarked:markedText selection:selectedRange];
+    [self typedTextChanged];
 }
 
 - (void)unmarkText {
-    [self insertText:self.markedText];
+    [self sendKeys:[self.typed commitMarked]];
+    [self typedTextChanged];
 }
 
 - (UITextRange *)markedTextRange {
-    if (self.markedText != nil)
-        return self.markedRange;
-    return nil;
+    NSRange marked = self.typed.marked;
+    return marked.location == NSNotFound ? nil : [LRTextRange rangeWith:marked];
 }
 
-// The only reason to have this selected range is to prevent the "speak selection" context action from failing to get the current selection and falling back on calling copy:. It doesn't even have to work, it seems...
-
 - (UITextRange *)selectedTextRange {
-    return self.selectedRange;
+    return [LRTextRange rangeWith:self.typed.selection];
+}
+- (void)setSelectedTextRange:(UITextRange *)selectedTextRange {
+    if ([selectedTextRange isKindOfClass:LRTextRange.class])
+        [self.typed select:((LRTextRange *) selectedTextRange).range];
+}
+
+// Vietnamese keyboards put the accents on with this: "tie" becomes "tiê".
+- (void)replaceRange:(UITextRange *)range withText:(NSString *)text {
+    if (![range isKindOfClass:LRTextRange.class])
+        return;
+    text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
+    [self sendKeys:[self.typed replace:((LRTextRange *) range).range with:text]];
+    [self typedTextChanged];
 }
 
 - (NSString *)textInRange:(UITextRange *)range {
-    if (range == self.markedRange)
-        return self.markedText;
-    if (range == self.selectedRange)
+    if (![range isKindOfClass:LRTextRange.class])
+        return nil;
+    NSString *string = self.typed.string;
+    NSRange wanted = ((LRTextRange *) range).range;
+    if (wanted.location > string.length)
         return @"";
-    return nil;
+    return [string substringWithRange:NSMakeRange(wanted.location, MIN(wanted.length, string.length - wanted.location))];
 }
 
 - (id)insertDictationResultPlaceholder {
@@ -455,8 +579,10 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 
 - (void)paste:(id)sender {
     NSString *string = UIPasteboard.generalPasteboard.string;
-    if (string) {
-        [self insertText:string];
+    if (string.length > 0) {
+        [self sendKeys:[self.typed commitMarked]];
+        [self forgetTypedText];
+        [self.terminal pasteText:string];
     }
 }
 
@@ -491,7 +617,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
         NSString *script = [NSString stringWithFormat:@"exports.%@(%f,%f)", method, point.x, point.y];
         [self.terminal.webView evaluateJavaScript:script completionHandler:nil];
     } else if (gesture.state == UIGestureRecognizerStateEnded) {
-        self.scrollbarView.scrollEnabled = YES;
+        [self syncProgramScroll];
         [self becomeFirstResponder];
         CGPoint anchor = [gesture locationInView:self];
         if (@available(iOS 16.0, *)) {
@@ -500,7 +626,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
             [UIMenuController.sharedMenuController showMenuFromView:self rect:CGRectMake(anchor.x, anchor.y, 1, 1)];
         }
     } else if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
-        self.scrollbarView.scrollEnabled = YES;
+        [self syncProgramScroll];
     }
 }
 
@@ -512,7 +638,7 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 }
 
 - (void)clearScrollback:(UIKeyCommand *)command {
-    [self.terminal.webView evaluateJavaScript:@"exports.clearScrollback()" completionHandler:nil];
+    [self.terminal clearScrollback];
 }
 
 #pragma mark Floating cursor
@@ -558,12 +684,13 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
     for (int i = 0; i < abs(colDiff); i++) {
         [arrows appendString:[self.terminal arrow:colDiff > 0 ? 'C': 'D']];
     }
-    [self insertText:arrows];
+    [self sendKeys:arrows]; // the keyboard hears of it when the finger is lifted
     self.floatingCursor = newPos;
 }
 
 - (void)endFloatingCursor {
     self.floatingCursor = (struct rowcol) {};
+    [self forgetTypedText];
 }
 
 #pragma mark Keyboard Traits
@@ -588,23 +715,31 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
     return UITextSpellCheckingTypeNo;
 }
 
+// The grey completions of iOS 17 are for prose.
+- (UITextInlinePredictionType)inlinePredictionType API_AVAILABLE(ios(17)) {
+    return UITextInlinePredictionTypeNo;
+}
+
 #pragma mark Hardware Keyboard
+
+static NSDictionary<NSString *, NSNumber *> *LRSpecialKeys(void);
 
 - (void)handleKeyCommand:(UIKeyCommand *)command {
     NSString *key = command.input;
+    NSNumber *special = LRSpecialKeys()[key];
+    if (special != nil) {
+        unsigned modifiers = 0;
+        if (command.modifierFlags & UIKeyModifierShift) modifiers |= LR_KEY_SHIFT;
+        if (command.modifierFlags & UIKeyModifierAlternate) modifiers |= LR_KEY_ALT;
+        if (command.modifierFlags & UIKeyModifierControl) modifiers |= LR_KEY_CTRL;
+        [self pressSpecialKey:special.intValue modifiers:modifiers];
+        return;
+    }
     if (command.modifierFlags == 0) {
         if ([key isEqualToString:@"`"] && UserPreferences.shared.backtickMapEscape)
             key = UIKeyInputEscape;
         if ([key isEqualToString:UIKeyInputEscape])
             key = @"\x1b";
-        else if ([key isEqualToString:UIKeyInputUpArrow])
-            key = [self.terminal arrow:'A'];
-        else if ([key isEqualToString:UIKeyInputDownArrow])
-            key = [self.terminal arrow:'B'];
-        else if ([key isEqualToString:UIKeyInputLeftArrow])
-            key = [self.terminal arrow:'D'];
-        else if ([key isEqualToString:UIKeyInputRightArrow])
-            key = [self.terminal arrow:'C'];
         [self insertText:key];
     } else if (command.modifierFlags & UIKeyModifierShift) {
         [self insertText:[key uppercaseString]];
@@ -626,17 +761,46 @@ static NSString *const HANDLERS[] = {@"syncFocus", @"focus", @"newScrollHeight",
 }
 
 static const char *alphabet = "abcdefghijklmnopqrstuvwxyz";
-static const char *controlKeys = "abcdefghijklmnopqrstuvwxyz@^26-=[]\\ ";
+static const char *controlKeys = "abcdefghijklmnopqrstuvwxyz@^26-=[]\\/ ";
 static const char *metaKeys = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./";
+
+// Keys of a hardware keyboard that type no character.
+static NSDictionary<NSString *, NSNumber *> *LRSpecialKeys(void) {
+    static NSDictionary<NSString *, NSNumber *> *keys;
+    if (keys != nil)
+        return keys;
+    NSMutableDictionary<NSString *, NSNumber *> *all = [@{
+        UIKeyInputUpArrow: @(LR_KEY_UP), UIKeyInputDownArrow: @(LR_KEY_DOWN),
+        UIKeyInputLeftArrow: @(LR_KEY_LEFT), UIKeyInputRightArrow: @(LR_KEY_RIGHT),
+        UIKeyInputPageUp: @(LR_KEY_PAGE_UP), UIKeyInputPageDown: @(LR_KEY_PAGE_DOWN),
+        @"\t": @(LR_KEY_TAB),
+    } mutableCopy];
+    if (@available(iOS 13.4, *)) {
+        all[UIKeyInputHome] = @(LR_KEY_HOME);
+        all[UIKeyInputEnd] = @(LR_KEY_END);
+        NSArray<NSString *> *functions = @[UIKeyInputF1, UIKeyInputF2, UIKeyInputF3, UIKeyInputF4, UIKeyInputF5, UIKeyInputF6,
+                                           UIKeyInputF7, UIKeyInputF8, UIKeyInputF9, UIKeyInputF10, UIKeyInputF11, UIKeyInputF12];
+        for (NSUInteger i = 0; i < functions.count; i++)
+            all[functions[i]] = @(LR_KEY_F1 + (int) i);
+    }
+    if (@available(iOS 15.0, *))
+        all[UIKeyInputDelete] = @(LR_KEY_DELETE);
+    return keys = all;
+}
 
 - (NSArray<UIKeyCommand *> *)keyCommands {
     if (_keyCommands != nil)
         return _keyCommands;
     _keyCommands = [NSMutableArray new];
     [self addKeys:controlKeys withModifiers:UIKeyModifierControl];
-    for (NSString *specialKey in @[UIKeyInputEscape, UIKeyInputUpArrow, UIKeyInputDownArrow,
-                                   UIKeyInputLeftArrow, UIKeyInputRightArrow, @"\t"]) {
+    [self addKey:UIKeyInputEscape withModifiers:0];
+    for (NSString *specialKey in LRSpecialKeys()) {
         [self addKey:specialKey withModifiers:0];
+        [self addKey:specialKey withModifiers:UIKeyModifierShift];
+        if ([specialKey isEqualToString:@"\t"])
+            continue;   // Ctrl-Tab and Alt-Tab belong to the system
+        [self addKey:specialKey withModifiers:UIKeyModifierControl];
+        [self addKey:specialKey withModifiers:UIKeyModifierAlternate];
     }
     if (UserPreferences.shared.capsLockMapping != CapsLockMapNone) {
         if (@available(iOS 13, *)); else {
@@ -715,7 +879,7 @@ static const char *metaKeys = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./";
     return [super pressesBegan:presses withEvent:event];
 }
 
-#pragma mark UITextInput stubs
+#pragma mark UITextInput positions
 
 #if 0
 #define LogStub() NSLog(@"%s", __func__)
@@ -725,25 +889,59 @@ static const char *metaKeys = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./";
 
 - (NSWritingDirection)baseWritingDirectionForPosition:(nonnull UITextPosition *)position inDirection:(UITextStorageDirection)direction { LogStub(); return NSWritingDirectionLeftToRight; }
 - (void)setBaseWritingDirection:(NSWritingDirection)writingDirection forRange:(nonnull UITextRange *)range { LogStub(); }
-- (UITextPosition *)beginningOfDocument { LogStub(); return nil; }
+- (nullable UITextPosition *)textPosition:(NSInteger)offset {
+    if (offset < 0 || offset > (NSInteger) self.typed.string.length)
+        return nil;
+    LRTextPosition *position = [LRTextPosition new];
+    position.offset = offset;
+    return position;
+}
+- (id<UITextInputTokenizer>)tokenizer {
+    if (_tokenizer == nil)
+        _tokenizer = [[UITextInputStringTokenizer alloc] initWithTextInput:self];
+    return _tokenizer;
+}
+- (UITextPosition *)beginningOfDocument {
+    return [self textPosition:0];
+}
 - (CGRect)caretRectForPosition:(nonnull UITextPosition *)position { LogStub(); return CGRectZero; }
 - (nullable UITextRange *)characterRangeAtPoint:(CGPoint)point { LogStub(); return nil; }
 - (nullable UITextRange *)characterRangeByExtendingPosition:(nonnull UITextPosition *)position inDirection:(UITextLayoutDirection)direction { LogStub(); return nil; }
 - (nullable UITextPosition *)closestPositionToPoint:(CGPoint)point { LogStub(); return nil; }
 - (nullable UITextPosition *)closestPositionToPoint:(CGPoint)point withinRange:(nonnull UITextRange *)range { LogStub(); return nil; }
-- (NSComparisonResult)comparePosition:(nonnull UITextPosition *)position toPosition:(nonnull UITextPosition *)other { LogStub(); return NSOrderedSame; }
-- (UITextPosition *)endOfDocument { LogStub(); return nil; }
+- (NSComparisonResult)comparePosition:(nonnull UITextPosition *)position toPosition:(nonnull UITextPosition *)other {
+    NSInteger offset = [self offsetFromPosition:position toPosition:other];
+    return offset > 0 ? NSOrderedAscending : offset < 0 ? NSOrderedDescending : NSOrderedSame;
+}
+- (UITextPosition *)endOfDocument {
+    return [self textPosition:self.typed.string.length];
+}
 - (CGRect)firstRectForRange:(nonnull UITextRange *)range { LogStub(); return CGRectZero; }
 - (NSDictionary<NSAttributedStringKey,id> *)markedTextStyle { LogStub(); return nil; }
 - (void)setMarkedTextStyle:(NSDictionary<NSAttributedStringKey,id> *)markedTextStyle { LogStub(); }
-- (NSInteger)offsetFromPosition:(nonnull UITextPosition *)from toPosition:(nonnull UITextPosition *)toPosition { LogStub(); return 0; }
-- (nullable UITextPosition *)positionFromPosition:(nonnull UITextPosition *)position inDirection:(UITextLayoutDirection)direction offset:(NSInteger)offset { LogStub(); return nil; }
-- (nullable UITextPosition *)positionFromPosition:(nonnull UITextPosition *)position offset:(NSInteger)offset { LogStub(); return nil; }
-- (nullable UITextPosition *)positionWithinRange:(nonnull UITextRange *)range farthestInDirection:(UITextLayoutDirection)direction { LogStub(); return nil; }
-- (void)replaceRange:(nonnull UITextRange *)range withText:(nonnull NSString *)text { LogStub(); }
-- (void)setSelectedTextRange:(UITextRange *)selectedTextRange { LogStub(); }
+- (NSInteger)offsetFromPosition:(nonnull UITextPosition *)from toPosition:(nonnull UITextPosition *)toPosition {
+    if (![from isKindOfClass:LRTextPosition.class] || ![toPosition isKindOfClass:LRTextPosition.class])
+        return 0;
+    return ((LRTextPosition *) toPosition).offset - ((LRTextPosition *) from).offset;
+}
+- (nullable UITextPosition *)positionFromPosition:(nonnull UITextPosition *)position inDirection:(UITextLayoutDirection)direction offset:(NSInteger)offset {
+    if (direction == UITextLayoutDirectionUp || direction == UITextLayoutDirectionDown)
+        return nil;
+    return [self positionFromPosition:position offset:direction == UITextLayoutDirectionLeft ? -offset : offset];
+}
+- (nullable UITextPosition *)positionFromPosition:(nonnull UITextPosition *)position offset:(NSInteger)offset {
+    return [position isKindOfClass:LRTextPosition.class] ? [self textPosition:((LRTextPosition *) position).offset + offset] : nil;
+}
+- (nullable UITextPosition *)positionWithinRange:(nonnull UITextRange *)range farthestInDirection:(UITextLayoutDirection)direction {
+    return direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp ? range.start : range.end;
+}
 - (nonnull NSArray<UITextSelectionRect *> *)selectionRectsForRange:(nonnull UITextRange *)range { LogStub(); return @[]; }
-- (nullable UITextRange *)textRangeFromPosition:(nonnull UITextPosition *)fromPosition toPosition:(nonnull UITextPosition *)toPosition { LogStub(); return nil; }
+- (nullable UITextRange *)textRangeFromPosition:(nonnull UITextPosition *)fromPosition toPosition:(nonnull UITextPosition *)toPosition {
+    if (![fromPosition isKindOfClass:LRTextPosition.class] || ![toPosition isKindOfClass:LRTextPosition.class])
+        return nil;
+    NSInteger from = ((LRTextPosition *) fromPosition).offset, to = ((LRTextPosition *) toPosition).offset;
+    return [LRTextRange rangeWith:NSMakeRange(MIN(from, to), labs(to - from))];
+}
 
 // conforming to UITextInput makes this view default to being an accessibility element, which blocks selecting anything in it
 - (BOOL)isAccessibilityElement { return NO; }

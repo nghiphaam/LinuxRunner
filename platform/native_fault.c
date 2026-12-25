@@ -5,6 +5,7 @@
 #include "platform/host_context_aarch64.h"
 #include "asbestos/frame.h"
 #include "asbestos/asbestos.h"
+#include "asbestos/host_functions.h"
 #ifdef ISH_JIT
 #include "asbestos/guest-arm64/jit.h"
 #endif
@@ -26,6 +27,12 @@ enum ish_fault_result ish_native_fault_recover(int sig,const siginfo_t *info,
     if((sig!=SIGSEGV && sig!=SIGBUS) || !in_jit || !context || !info)
         return ISH_FAULT_UNHANDLED;
     ucontext_t *uc=context;
+    uintptr_t host_sp=host_function_fault();
+    if(host_sp) {
+        host_ctx_aarch64_set_sp(uc,host_sp);
+        host_ctx_aarch64_set_pc(uc,(uintptr_t)host_function_faulted);
+        return ISH_FAULT_REDIRECTED;
+    }
     int native=0;
 #ifdef ISH_JIT
     native=jit_crash_recover(uc);

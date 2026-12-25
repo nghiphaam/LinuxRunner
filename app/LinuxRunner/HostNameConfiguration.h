@@ -6,7 +6,7 @@ static inline NSString *LRHostsForName(NSString *original, NSString *name) {
         return nil;
     NSString *marker=@"\t# LinuxRunner host alias";
     NSMutableArray<NSString *> *lines=[NSMutableArray new];
-    BOOL supplied=NO;
+    BOOL supplied=NO, localhost=NO;
     for (NSString *line in [original componentsSeparatedByString:@"\n"]) {
         if ([line hasSuffix:marker]) continue; // Replace only our own old alias.
         [lines addObject:line];
@@ -16,11 +16,19 @@ static inline NSString *LRHostsForName(NSString *original, NSString *name) {
         for (NSString *word in words) if (word.length) {
             if (!address) { address=YES; continue; }
             if ([word caseInsensitiveCompare:name]==NSOrderedSame) supplied=YES;
+            if ([word caseInsensitiveCompare:@"localhost"]==NSOrderedSame) localhost=YES;
         }
     }
     NSMutableString *updated=[[lines componentsJoinedByString:@"\n"] mutableCopy];
+    if ((!supplied || !localhost) && updated.length && ![updated hasSuffix:@"\n"]) [updated appendString:@"\n"];
+    // Ubuntu Base ships an empty hosts file; its resolver then asks the network
+    // for "localhost" and finds nothing.
+    if (!localhost) {
+        [updated appendFormat:@"127.0.0.1 localhost%@\n",marker];
+        [updated appendFormat:@"::1 localhost ip6-localhost ip6-loopback%@\n",marker];
+        if ([name caseInsensitiveCompare:@"localhost"]==NSOrderedSame) supplied=YES;
+    }
     if (!supplied) {
-        if (updated.length && ![updated hasSuffix:@"\n"]) [updated appendString:@"\n"];
         [updated appendFormat:@"127.0.1.1 %@%@\n",name,marker];
     }
     return updated;

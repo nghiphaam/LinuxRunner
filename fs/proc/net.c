@@ -15,6 +15,7 @@
 #endif
 #include "fs/proc.h"
 #include "fs/netlink.h"
+#include "fs/sock.h"
 #include "kernel/errno.h"
 
 // A fresh read-only host snapshot, like the route-netlink and ioctl views.
@@ -100,8 +101,83 @@ static int proc_show_net_if_inet6(struct proc_entry *UNUSED(entry), struct proc_
     return 0;
 }
 
+// /proc/net/tcp, udp, raw and their IPv6 forms: the sockets of the guest's own
+// programs (not of other apps, which iOS does not show). netstat and ss read
+// these; without them both listed nothing, not even a running sshd.
+struct inet_table { struct proc_data *buf; int domain; bool tcp; unsigned line; };
+static void inet_address(struct proc_data *buf, const struct sockaddr_storage *address, int domain) {
+    uint32_t words[4] = {0};
+    unsigned port = 0;
+    if (address->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *in6 = (const void *) address;
+        memcpy(words, &in6->sin6_addr, 16); port = ntohs(in6->sin6_port);
+    } else if (address->ss_family == AF_INET) {
+        const struct sockaddr_in *in = (const void *) address;
+        memcpy(words, &in->sin_addr, 4); port = ntohs(in->sin_port);
+    }
+    // Network-order words printed as numbers, as Linux does.
+    for (int i = 0; i < (domain == AF_INET6_ ? 4 : 1); i++) proc_printf(buf, "%08X", words[i]);
+    proc_printf(buf, ":%04X", port);
+}
+static bool inet_bound(const struct sockaddr_storage *address) {
+    return address->ss_family == AF_INET6 ? ((const struct sockaddr_in6 *) address)->sin6_port != 0
+                                          : ((const struct sockaddr_in *) address)->sin_port != 0;
+}
+static void inet_line(const struct sock_info *info, void *context) {
+    struct inet_table *table = context;
+    // Linux lists a TCP socket once it listens or connects, a UDP one once bound.
+    if (table->tcp ? info->state == 7 : info->type != SOCK_RAW_ && !inet_bound(&info->local)) return;
+    proc_printf(table->buf, "%4u: ", table->line++);
+    inet_address(table->buf, &info->local, table->domain);
+    proc_printf(table->buf, " ");
+    inet_address(table->buf, &info->remote, table->domain);
+    proc_printf(table->buf, " %02X %08X:%08X 00:00000000 00000000 %5u        0 %lu 1 0000000000000000%s\n",
+            info->state, 0, info->receive_queue, info->uid, info->inode, table->tcp ? " 100 0 0 10 0" : " 0");
+}
+static int show_inet(struct proc_data *buf, int domain, int type) {
+    struct inet_table table = {.buf = buf, .domain = domain, .tcp = type == SOCK_STREAM_};
+    const char *space = domain == AF_INET6_ ? "                        " : "";
+    proc_printf(buf, "  sl  local_address %s%s %s st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode%s\n",
+            space, domain == AF_INET6_ ? "remote_address" : "rem_address  ", space, table.tcp ? "" : " ref pointer drops");
+    sock_info_each(domain, type, inet_line, &table);
+    return 0;
+}
+#define INET_TABLE(name, domain, type) \
+    static int name(struct proc_entry *UNUSED(entry), struct proc_data *buf) { return show_inet(buf, domain, type); }
+INET_TABLE(proc_show_net_tcp, AF_INET_, SOCK_STREAM_)
+INET_TABLE(proc_show_net_tcp6, AF_INET6_, SOCK_STREAM_)
+INET_TABLE(proc_show_net_udp, AF_INET_, SOCK_DGRAM_)
+INET_TABLE(proc_show_net_udp6, AF_INET6_, SOCK_DGRAM_)
+INET_TABLE(proc_show_net_raw, AF_INET_, SOCK_RAW_)
+INET_TABLE(proc_show_net_raw6, AF_INET6_, SOCK_RAW_)
+
+static void unix_line(const struct sock_info *info, void *context) {
+    struct proc_data *buf = context;
+    proc_printf(buf, "0000000000000000: 00000002 00000000 %08X %04X %02X %5lu", info->listening ? 0x10000 : 0,
+            info->type, info->connected ? 3 : 1, info->inode);
+    if (info->name_len) {
+        proc_printf(buf, " ");
+        // An abstract name starts with a NUL, shown as "@"; a path ends with one.
+        for (unsigned i = 0; i < info->name_len && (info->name[i] || info->name[0] == 0); i++)
+            proc_printf(buf, "%c", info->name[i] ? info->name[i] : '@');
+    }
+    proc_printf(buf, "\n");
+}
+static int proc_show_net_unix(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "Num               RefCount Protocol Flags    Type St Inode Path\n");
+    sock_info_each(AF_LOCAL_, 0, unix_line, buf);
+    return 0;
+}
+
 struct proc_children proc_net_children = PROC_CHILDREN({
     {"dev", .show = proc_show_net_dev},
     {"if_inet6", .show = proc_show_net_if_inet6},
+    {"raw", .show = proc_show_net_raw},
+    {"raw6", .show = proc_show_net_raw6},
     {"route", .show = proc_show_net_route},
+    {"tcp", .show = proc_show_net_tcp},
+    {"tcp6", .show = proc_show_net_tcp6},
+    {"udp", .show = proc_show_net_udp},
+    {"udp6", .show = proc_show_net_udp6},
+    {"unix", .show = proc_show_net_unix},
 });

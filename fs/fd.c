@@ -14,6 +14,7 @@
 #include "fs/poll.h"
 #include "fs/fd.h"
 #include "fs/inode.h"
+#include "fs/inotify.h"
 #include "fs/real.h"
 #include "fs/sock.h"
 #include <sys/ioctl.h>
@@ -252,6 +253,7 @@ int fd_close(struct fd *fd) {
     int err = 0;
     if (--fd->refcount == 0) {
         if (fd->inode) file_lock_remove_owned_by(fd, fd);
+        inotify_fd_closing(fd);
         poll_cleanup_fd(fd);
         if (fd->ops->close)
             err = fd->ops->close(fd);

@@ -116,10 +116,13 @@ struct uptime_info get_uptime() {
             vm_loadavg.ldavg[i] >>= FSHIFT - 16;
     }
 
-    struct timespec monotonic = {0};
-    if (!have_boot) clock_gettime(CLOCK_MONOTONIC, &monotonic);
+    struct timespec since_boot = {0};
+    int64_t usec = (int64_t) (now.tv_sec - kern_boottime.tv_sec) * 1000000 + now.tv_usec - kern_boottime.tv_usec;
+    if (have_boot && usec >= 0) since_boot = (struct timespec) {.tv_sec = usec / 1000000, .tv_nsec = usec % 1000000 * 1000};
+    else clock_gettime(CLOCK_MONOTONIC, &since_boot);
     struct uptime_info uptime = {
-        .uptime_ticks = have_boot && now.tv_sec >= kern_boottime.tv_sec ? now.tv_sec - kern_boottime.tv_sec : monotonic.tv_sec,
+        .uptime_ticks = since_boot.tv_sec,
+        .uptime_nsec = since_boot.tv_nsec,
         .load_1m = vm_loadavg.ldavg[0],
         .load_5m = vm_loadavg.ldavg[1],
         .load_15m = vm_loadavg.ldavg[2],

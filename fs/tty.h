@@ -61,6 +61,7 @@ struct termios2_ {
 #define IGNCR_ (1 << 7)
 #define ICRNL_ (1 << 8)
 #define IXON_ (1 << 10)
+#define IUTF8_ (1 << 14)
 
 #define OPOST_ (1 << 0)
 #define ONLCR_ (1 << 2)

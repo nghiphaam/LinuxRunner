@@ -18,6 +18,9 @@
 #include "asbestos/frame.h"
 #include "emu/tlb.h"
 #include "fs/proc.h"
+#include "fs/fd.h"
+#include "kernel/fs.h"
+#include "kernel/memory.h"
 
 void proc_maps_dump(struct task *task, struct proc_data *buf);
 
@@ -76,6 +79,32 @@ static void record(pid_t_ tgid, int state, uint64_t pc) {
     dropped_samples++;
 }
 
+// The same samples by file and offset, looked up at once: short programs are
+// gone before the maps of their process are written.
+static struct file_entry { uint64_t offset, count; char *path; } *files;
+#define PROFILE_FILES (1u << 17)
+static void record_file(struct tlb *tlb, uint64_t pc) {
+    struct mem *mem = (struct mem *) ((char *) tlb->mmu - offsetof(struct mem, mmu));
+    if (!files || !read_wrtrylock(&mem->lock)) return;
+    struct pt_entry *pt = mem_pt(mem, PAGE(pc));
+    if (pt && pt->data) {
+        struct data *data = pt->data;
+        uint64_t offset = data->file_offset + pt->offset - data->mapping_offset + PGOFFSET(pc);
+        char path[MAX_PATH] = "[anonymous]";
+        if (data->name) snprintf(path, sizeof path, "%s", data->name);
+        else if (data->fd && generic_getpath(data->fd, path) < 0) strcpy(path, "[file]");
+        uint64_t h = offset;
+        for (const char *c = path; *c; c++) h = h * 31 + (unsigned char) *c;
+        h = (h * 0x9e3779b97f4a7c15ull) >> 40;
+        for (unsigned probe = 0; probe < 64; probe++) {
+            struct file_entry *e = &files[(h + probe) & (PROFILE_FILES - 1)];
+            if (e->count == 0) *e = (struct file_entry) {offset, 0, strdup(path)};
+            if (e->offset == offset && !strcmp(e->path, path)) { e->count++; break; }
+        }
+    }
+    read_wrunlock(&mem->lock);
+}
+
 static void note_pid(pid_t_ tgid) {
     for (unsigned i = 0; i < seen_count; i++) if (seen_pids[i] == tgid) return;
     if (seen_count < PROFILE_PIDS) seen_pids[seen_count++] = tgid;
@@ -92,6 +121,8 @@ static void dump(void) {
         if (table[i].count)
             fprintf(f, "SAMPLE %d %d %#llx %llu\n", table[i].tgid, table[i].state,
                     (unsigned long long) table[i].pc, (unsigned long long) table[i].count);
+    if (files) for (unsigned i = 0; i < PROFILE_FILES; i++)
+        if (files[i].count) fprintf(f, "FILE %#llx %llu %s\n", (unsigned long long) files[i].offset, (unsigned long long) files[i].count, files[i].path);
     pid_t_ pids[PROFILE_PIDS]; unsigned n = seen_count; memcpy(pids, seen_pids, n * sizeof pids[0]);
     pthread_mutex_unlock(&profile_lock);
     // Maps outside the profiler lock: pids_lock, then the task's own locks, as /proc does.
@@ -129,6 +160,7 @@ static void *sampler(void *arg) {
             if (state == 0) continue;
             uint64_t pc = __atomic_load_n(&tlb->frame->cpu.pc, __ATOMIC_RELAXED);
             record(slots[i].tgid, state, pc);
+            if (state == 1) record_file(tlb, pc);
             total_samples++;
             note_pid(slots[i].tgid);
         }
@@ -145,6 +177,7 @@ void guest_profile_init(void) {
     if (hz) { unsigned v = (unsigned) atoi(hz); if (v >= 10 && v <= 10000) profile_interval_us = 1000000 / v; }
     table = calloc(PROFILE_TABLE, sizeof *table);
     if (!table) return;
+    files = calloc(PROFILE_FILES, sizeof *files);
     profile_path = path;
     guest_profile_enabled = true;
     pthread_t thread;

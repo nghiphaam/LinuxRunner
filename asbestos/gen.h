@@ -46,8 +46,18 @@ struct gen_state {
     unsigned fault_pc_count, fault_pc_capacity;
 };
 
-void gen_start(addr_t addr, struct gen_state *state);
+// Buffers to decode into, kept by the address space: the finished block is copied out
+// at its exact size.
+struct gen_scratch {
+    struct fiber_block *block;
+    unsigned capacity;
+    struct fiber_fault_pc *fault_pcs;
+    unsigned fault_pc_capacity;
+};
+// scratch may be NULL: the block is then an allocation of its own.
+void gen_start(addr_t addr, struct gen_state *state, struct gen_scratch *scratch);
 void gen_exit(struct gen_state *state);
+void gen_host_function(struct gen_state *state, unsigned number, addr_t end);   // host_functions.h
 void gen_end(struct gen_state *state);
 
 int gen_step(struct gen_state *state, struct tlb *tlb);

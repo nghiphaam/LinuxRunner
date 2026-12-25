@@ -92,6 +92,10 @@ struct fd *realfs_open(struct mount *mount, const char *path, int flags, int mod
     // and privilege metadata invalidation. Host open must not truncate first.
     flags &= ~O_TRUNC_;
     int real_flags = open_flags_real_from_fake(flags);
+    // O_PATH only names the file. The host has to open it all the same, and
+    // opening a FIFO waits for a writer: listxattr("fifo") (every `ls -l` of
+    // Ubuntu 26.04's coreutils) never returned.
+    if (flags & O_PATH_) real_flags |= O_NONBLOCK;
     // Allocate before O_CREAT/O_TRUNC can change the backing filesystem.
     struct fd *fd = fd_create(&realfs_fdops);
     if (fd == NULL)

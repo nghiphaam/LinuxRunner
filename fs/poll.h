@@ -11,6 +11,7 @@ struct poll {
     struct real_poll real;
     int notify_pipe[2];
     int waiters;
+    int long_sleepers; // waiters that do not look again every second
     struct list epoll_link; // kernel epoll graph registry, not transient poll sets
     uint64_t epoll_epoch;
     unsigned epoll_height;
@@ -100,6 +101,11 @@ int poll_mod_fd(struct poll *poll, struct fd *fd, int fd_no, int types, union po
 int poll_del_fd(struct poll *poll, struct fd *fd, int fd_no);
 // Indicates that the specified events have been triggered. Each call will
 // generate a new edge-triggered notification.
+// Whether a change of this description's readiness wakes a sleeping poll by
+// itself (poll_wakeup or the host). Others are looked at once a second.
+bool poll_fd_announces(struct fd *fd);
+// Ends the sleep of a thread in poll_wait, also if it is only about to begin.
+void poll_interrupt(struct poll *poll);
 // please do not call this while holding any locks you would acquire in your poll operation
 void poll_wakeup(struct fd *fd, int events);
 // Waits for events on the fds in this poll, and calls the callback for each one found.

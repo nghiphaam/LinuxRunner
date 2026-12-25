@@ -402,4 +402,19 @@ struct tcp_info_ {
     uint32_t total_retrans;
 };
 
+// One guest socket as /proc/net shows it.
+struct sock_info {
+    int type, protocol;
+    int state;              // Linux TCP state; for UDP 1 connected, 7 not
+    bool listening, connected;
+    struct sockaddr_storage local, remote;
+    unsigned receive_queue;
+    uid_t_ uid;
+    unsigned long inode;    // the N of "socket:[N]"
+    unsigned name_len;      // AF_LOCAL: the name passed to bind
+    char name[108];
+};
+// type 0: all types. The callback must not use guest sockets.
+void sock_info_each(int domain, int type, void (*callback)(const struct sock_info *, void *), void *context);
+
 #endif

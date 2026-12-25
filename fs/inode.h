@@ -25,6 +25,8 @@ struct inode_data {
 struct inode_data *inode_get(struct mount *mount, ino_t inode);
 void inode_retain(struct inode_data *inode);
 void inode_release(struct inode_data *inode);
+// Some open description (or lock) uses it. Call with inodes_lock held.
+bool inode_is_open(struct mount *mount, ino_t inode);
 
 // generic_open must lock out anything trying to destroy an inode between
 // opening the file and acquiring a reference to its inode. For this purpose

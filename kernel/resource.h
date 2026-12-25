@@ -78,6 +78,8 @@ int_t sys_sched_setaffinity(pid_t_ pid, dword_t cpusetsize, addr_t cpuset_addr);
 int_t sys_getcpu(addr_t cpu_addr, addr_t node_addr, addr_t tcache_addr);
 int_t sys_getpriority(int_t which, pid_t_ who);
 int_t sys_setpriority(int_t which, pid_t_ who, int_t prio);
+int_t sys_setfsuid(uid_t_ uid);
+int_t sys_setfsgid(uid_t_ gid);
 
 int_t sys_sched_getparam(pid_t_ pid, addr_t param_addr);
 int64_t sys_sched_setparam(pid_t_ pid, addr_t param_addr);

@@ -6,6 +6,7 @@
 
 #define AF_NETLINK_ 16
 #define NETLINK_ROUTE_ 0
+#define NETLINK_SOCK_DIAG_ 4
 #define NETLINK_BUFFER_SIZE 4096
 
 struct sockaddr_nl_ {
@@ -17,6 +18,10 @@ struct sockaddr_nl_ {
 // or NLMSG_ERROR. Returns its size, or a negative guest errno. No host changes.
 int netlink_snapshot(const void *request, size_t size, uint32_t port,
                      void *response, size_t capacity);
+
+// The one answer of the socket-diagnostics protocol: ENOENT, what Linux gives
+// for a family it has no diagnostics module for. ss then reads /proc/net.
+int netlink_no_diagnostics(const void *request, size_t size, uint32_t port, void *response, size_t capacity);
 
 // One reply datagram holds at most NETLINK_BUFFER_SIZE bytes; a snapshot can be
 // up to NETLINK_SNAPSHOT_SIZE and is split at message boundaries.

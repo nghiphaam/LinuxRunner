@@ -115,6 +115,10 @@ accounts_missing() {
     have passwd || return 0
     have chpasswd || return 0
     have useradd || have adduser || return 0
+    have su || return 0   # how the app logs an account in
+    # Manjaro ARM's image is only what pacman needs: no sed, tar, ps or less,
+    # and no system groups. Install what a terminal needs.
+    case "$os_id" in manjaro*) for c in sed tar gzip ps less systemd-sysusers; do have $c || return 0; done;; esac
     return 1
 }
 
@@ -233,6 +237,8 @@ classify_failure() {
     echo "PROFILE_FAILURE: category=$category stage=$what detail=$line"
 }
 
+manjaro_base=
+case "$os_id" in manjaro*) manjaro_base='sed tar gzip which less nano file diffutils procps-ng psmisc inetutils iproute2 iputils systemd';; esac
 install_packages() {
     # $1 = label, then Debian -- Alpine -- Arch -- Fedora [-- Void [-- openSUSE]]
     # package names. Missing adapters fail explicitly; never pass another
@@ -468,7 +474,7 @@ repair() {
     fi
     # Account tools: LinuxRunner's Debian image does not include passwd.
     if [ "$want_accounts" = accounts ] && accounts_missing; then
-        install_packages "account tools" passwd -- shadow -- shadow -- shadow-utils -- shadow -- shadow || support_fail PROFILE account-tools
+        install_packages "account tools" passwd util-linux -- shadow -- shadow util-linux $manjaro_base -- shadow-utils util-linux -- shadow util-linux -- shadow util-linux || support_fail PROFILE account-tools
     fi
     stage "Checking"
     check
@@ -485,12 +491,17 @@ case "$mode" in
         [ "$(id -u)" = 0 ] || support_fail PROFILE root-required
         apply_flavor
         stage "Checking existing installation"
-        if accounts_missing; then install_packages "account tools" passwd -- shadow -- shadow -- shadow-utils -- shadow -- shadow || support_fail PROFILE account-tools; else echo 'PROFILE: account tools already installed'; fi
-        if [ "${2:-}" = sudo ] && ! have sudo; then install_packages "administrator tools" sudo -- sudo -- sudo -- sudo -- sudo -- sudo || support_fail PROFILE sudo; fi
+        if accounts_missing; then install_packages "account tools" passwd util-linux -- shadow -- shadow util-linux $manjaro_base -- shadow-utils util-linux -- shadow util-linux -- shadow util-linux || support_fail PROFILE account-tools; else echo 'PROFILE: account tools already installed'; fi
+        if [ "${2:-}" = sudo ] && ! have sudo && have emerge; then
+            # Gentoo: a signed binary package, set up at first start.
+            stage "Installing administrator tools"
+            run_progress emerge emerge --quiet --noreplace app-admin/sudo || { cat "$apt_log"; classify_failure "administrator tools"; support_fail PROFILE sudo; }
+        elif [ "${2:-}" = sudo ] && ! have sudo; then install_packages "administrator tools" sudo -- sudo -- sudo -- sudo -- sudo -- sudo || support_fail PROFILE sudo; fi
         # Present is not enough: each tool must run.
         stage "Verifying installation"
         accounts_missing && support_fail PROFILE account-tools-missing
-        for tool in useradd chpasswd passwd; do "$tool" --help > /dev/null 2>&1 || { echo "PROFILE_FAILURE: category=ACCOUNT_TOOL_BROKEN stage=verify detail=$tool --help failed"; support_fail PROFILE account-tool-broken; }; done
+        create=useradd; have useradd || create=adduser   # BusyBox (Alpine)
+        for tool in $create chpasswd passwd; do "$tool" --help > /dev/null 2>&1 || { echo "PROFILE_FAILURE: category=ACCOUNT_TOOL_BROKEN stage=verify detail=$tool --help failed"; support_fail PROFILE account-tool-broken; }; done
         if [ "${2:-}" = sudo ]; then sudo -V > /dev/null 2>&1 || { echo 'PROFILE_FAILURE: category=ACCOUNT_TOOL_BROKEN stage=verify detail=sudo -V failed'; support_fail PROFILE sudo-broken; }; fi
         echo 'PROFILE: accounts=PASS';;
     plasma)
@@ -843,7 +854,7 @@ PYSCALE
         apply_flavor
         stage "Installing SSH server"
         if [ ! -x /usr/sbin/sshd ]; then
-            install_packages "OpenSSH server" openssh-server -- openssh-server -- openssh -- openssh-server -- openssh || support_fail PROFILE ssh-packages
+            install_packages "OpenSSH server" openssh-server -- openssh-server -- openssh -- openssh-server -- openssh -- openssh || support_fail PROFILE ssh-packages
         fi
         [ -x /usr/sbin/sshd ] || support_fail PROFILE sshd-missing
         echo 'PROFILE: mode-ssh=PASS';;

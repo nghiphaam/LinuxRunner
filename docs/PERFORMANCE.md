@@ -173,6 +173,35 @@ Host iphone
 
 General programs, percent fewer instructions than 1.1.4 without JIT: shell loop 14, Python 10, JSON in Python 11, gzip 20, xz 17, sha256sum 18, Perl regex 9, gcc 11. With JIT they are within 4% of 1.1.4.
 
+## Battery
+
+**Idle.** Counted with the engine built for Linux and run in QEMU: context switches of all its threads in 20 to 30 seconds while nothing happens. Ubuntu 26.04 with SSH Mode running and a Python program with 15 threads that wait for locks, sockets, pipes, `epoll` and a child process (24 engine threads).
+
+| | Before | After |
+| --- | --- | --- |
+| Wake-ups a second | 108.8 | 1.6 to 1.9 |
+| Processor time a second | 7.5 ms | under 0.1 ms |
+
+A phone's processor can only sleep deeply between wake-ups, so this matters more than the time itself. **The effect on battery life has not been measured on an iPhone.**
+
+Sleeping threads used to look again after 50 ms (sockets), 100 ms (futexes) or a second (`poll`, `wait`, pipes), because a signal could arrive just before the thread slept and be lost. Now a thread publishes what it is about to sleep on before it looks at its signals for the last time, signals hold the lock of what they wake, a poll keeps the notification until it is collected, and a signal just before the host's `poll()` jumps out of it. The second look remains as a safety net after 0.05 to 1 s, then at doubling intervals up to 10 s. Descriptors that do not announce changes themselves (the clipboard, GPU buffers, nested `epoll`) are still asked once a second. `tests/linuxrunner/sleep_wakeup_contract.c` aims signals at the moment of falling asleep in twelve system calls; the slowest took 13 ms in QEMU.
+
+**Active.** Million host instructions, as in the sections above, engine of the previous version against this one:
+
+| | JIT before | after | | No JIT before | after | |
+| --- | --- | --- | --- | --- | --- | --- |
+| Log in over SSH and run `true` | 865 | 359 | −58% | 1403 | 485 | −65% |
+| Open an interactive shell over SSH | 1268 | 669 | −47% | 1786 | 802 | −55% |
+| Type 200 characters over SSH | 140 | 88 | −37% | 172 | 128 | −26% |
+| Download 16 MB over SSH | 1834 | 772 | −58% | 3998 | 947 | −76% |
+| `ls -la /usr/lib \| tail -3`, 10 times over SSH | 1879 | 1696 | −10% | 2035 | 1801 | −12% |
+| `ls`, `grep`, `awk`, `ps`, `find`, `python3`, `bash` and others, three rounds | 5217 | 4215 | −19% | 5962 | 5077 | −15% |
+
+- **Host functions (`asbestos/host_functions.c`, `ISH_HOST_FUNCTIONS=0`: off).** A third of a login was one function, X25519 in OpenSSH's portable C code: three million instructions that compute 32 bytes. When a program first comes to such a function, its instructions are compared with those of the functions looked at beforehand (`host_functions_table.h`: 150 builds from Alpine, Arch, Debian, Fedora, Gentoo, Kali, Manjaro, NixOS, openSUSE, Ubuntu and Void). If they are the same, the engine runs its own version, compiled for the phone's processor, and returns to the caller. Nothing of it is stored between runs. If memory is missing or anything else is unusual, it changes nothing and the guest's own code runs. Copies up to about 100 bytes stay with the guest, which is as quick for them.
+- **How a function gets into the table (`tools/host_functions/find.py`).** The tool calls every function of a library in an emulator and accepts it only if it leaves the same memory as the engine's version; names play no part. After that each was compared on more inputs, 13,000 calls in all, without a difference; 470,000 symbols resolved by the loaders of eight distributions were the same with and without; and signatures made with it were verified without it, and the reverse, on nine. A distribution's update that changes one of these functions makes that program run as before until the tool has seen it.
+- **Decoded code is kept (`ISH_TEMPLATE_KB`)** from its first use when it comes from a program or library file, in half the space per block, up to 32 MB (1/192 of the memory, at least 8 MB). The table had 49,000 places, fewer than a few commands need, so entries were replaced before they were used again. Entries in use are now replaced last. Without this (8 MB, kept from the second use) the host functions alone give 61% and 50% for the login and 10 to 11% for the last row.
+- **Blocks are cut from chunks** instead of being allocated and freed one by one with up to three allocations each; that was an eighth of the instructions of a short command.
+
 ## Vulkan submissions (1.1.4)
 
 A Vulkan submission from Linux reaches the host through the thread that also runs OpenGL. It used to switch to OpenGL's host context, create an OpenGL fence and wait if two were still running. It now does none of that. Checked with a stand-in for the renderer that counts these calls (2000 of each before, 0 after, for 2000 submissions); **the effect on a real GPU has not been measured**. It matters most to compute programs that submit many small jobs, and not at all to one long job.

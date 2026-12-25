@@ -21,6 +21,7 @@ static ssize_t pipe_io(struct fd *fd, void *buf, size_t size, bool writing) {
     unsigned access = __atomic_load_n(&fd->flags, __ATOMIC_RELAXED) & O_ACCMODE_;
     if ((writing && access == O_RDONLY_) || (!writing && access == O_WRONLY_)) return _EBADF;
     if (!size) return 0;
+    unsigned round = 0;
     for (;;) {
         ssize_t result = writing ? write(fd->real_fd, buf, size) : read(fd->real_fd, buf, size);
         if (result >= 0) return result;
@@ -33,10 +34,11 @@ static ssize_t pipe_io(struct fd *fd, void *buf, size_t size, bool writing) {
         if (__atomic_load_n(&fd->flags, __ATOMIC_RELAXED) & O_NONBLOCK_) return _EAGAIN;
         if (pipe_interrupted()) return _EINTR;
         struct pollfd wait = { .fd = fd->real_fd, .events = writing ? POLLOUT : POLLIN };
-        // Match the existing runtime wait cap: a SIGUSR1 arriving between
-        // the pending check and host poll entry must not strand group exit.
-        // Data still wakes immediately; no new worker or scheduler is used.
-        if (poll(&wait, 1, 1000) < 0 && errno != EINTR) return errno_map();
+        struct timespec limit = idle_wait(&round, 1000000000);
+        current->blocking = true;
+        int polled = host_poll(&wait, 1, limit.tv_sec * 1000 + limit.tv_nsec / 1000000);
+        current->blocking = false;
+        if (polled < 0 && errno != EINTR) return errno_map();
         if (pipe_interrupted()) return _EINTR;
     }
 }

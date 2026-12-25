@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <sys/sysinfo.h>
+#include <time.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
 #include <errno.h>
@@ -59,8 +60,11 @@ struct mem_usage get_mem_usage() {
 struct uptime_info get_uptime() {
     struct sysinfo info;
     sysinfo(&info);
+    struct timespec since_boot = {.tv_sec = info.uptime};
+    clock_gettime(CLOCK_BOOTTIME, &since_boot);
     struct uptime_info uptime = {
-        .uptime_ticks = info.uptime,
+        .uptime_ticks = since_boot.tv_sec,
+        .uptime_nsec = since_boot.tv_nsec,
         .load_1m = info.loads[0],
         .load_5m = info.loads[1],
         .load_15m = info.loads[2],

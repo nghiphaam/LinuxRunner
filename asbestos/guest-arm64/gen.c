@@ -1462,7 +1462,7 @@ static void gen_interrupt(struct gen_state *state, int interrupt_type) {
     gen(state, interrupt_type);
 }
 
-void gen_start(addr_t addr, struct gen_state *state) {
+void gen_start(addr_t addr, struct gen_state *state, struct gen_scratch *scratch) {
     state->capacity = FIBER_BLOCK_INITIAL_CAPACITY;
     state->size = 0;
     state->ip = addr;
@@ -1484,12 +1484,21 @@ void gen_start(addr_t addr, struct gen_state *state) {
         state->internal_continue_target_ip[i] = 0;
     }
 
-    struct fiber_block *block = malloc(sizeof(struct fiber_block) + state->capacity * sizeof(unsigned long));
+    struct fiber_block *block;
+    if (scratch && scratch->block) {
+        block = scratch->block;
+        state->capacity = scratch->capacity;
+    } else block = malloc(sizeof(struct fiber_block) + state->capacity * sizeof(unsigned long));
+    if (scratch) {
+        state->fault_pcs = scratch->fault_pcs;
+        state->fault_pc_capacity = scratch->fault_pc_capacity;
+    }
     state->block = block;
     state->oom = block == NULL;
     if (block != NULL) {
         block->addr = addr;
         block->one_piece = false;
+        block->chunk = NULL;
 #ifdef ISH_JIT
         jit_block_init(block);
 #endif
@@ -1545,6 +1554,13 @@ void gen_end(struct gen_state *state) {
     for (int i = 0; i <= 1; i++) {
         list_init(&block->page[i]);
     }
+}
+
+extern void gadget_host_function(void);
+void gen_host_function(struct gen_state *state, unsigned number, addr_t end) {
+    gen(state, (unsigned long) gadget_host_function);
+    gen(state, number);
+    gen(state, end);
 }
 
 void gen_exit(struct gen_state *state) {

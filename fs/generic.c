@@ -5,6 +5,7 @@
 #include "kernel/fs.h"
 #include "fs/fd.h"
 #include "fs/inode.h"
+#include "fs/inotify.h"
 #include "fs/path.h"
 #include "fs/dev.h"
 #include "kernel/task.h"
@@ -176,6 +177,14 @@ static struct fd *generic_openat_impl(struct fs_info *fs, struct fd *at,
         // Devices keep their identity but no device ops (no I/O through O_PATH).
         fd->ops = &opath_fdops;
         fd->flags = flags & (O_PATH_ | O_DIRECTORY_ | O_NOFOLLOW_ | O_CLOEXEC_);
+    } else if (inotify_active()) {
+        if (creating) {
+            struct inotify_target target = {true, stat.inode, stat.mode, 1};
+            inotify_path_event(mount, path, &target, IN_CREATE_, 0);
+        } else if (flags & O_TRUNC_) {
+            inotify_fd_event(fd, IN_MODIFY_);
+        }
+        inotify_fd_event(fd, IN_OPEN_);
     }
     return fd;
 
@@ -249,6 +258,13 @@ int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
     return err;
 }
 
+static void inotify_created(struct mount *mount, const char *path, int err) {
+    if (err < 0 || !inotify_active()) return;
+    struct inotify_target target;
+    inotify_target(mount, path, &target);
+    inotify_path_event(mount, path, &target, IN_CREATE_, 0);
+}
+
 int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw) {
     char src[MAX_PATH];
     int err = path_normalize(src_at, src_raw, src, N_SYMLINK_NOFOLLOW);
@@ -266,6 +282,11 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
         err = _EPERM;
     else
         err = mount->fs->link(mount, src, dst);
+    if (err >= 0 && inotify_active()) {
+        struct inotify_target target;
+        inotify_target(mount, dst, &target);
+        inotify_path_event(mount, dst, &target, IN_CREATE_, IN_ATTRIB_);
+    }
     mount_release(mount);
     mount_release(dst_mount);
     return err;
@@ -281,9 +302,13 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
     if (err < 0)
         return err;
     struct mount *mount = find_mount_and_trim_path(path);
+    struct inotify_target target;
+    inotify_target(mount, path, &target);
     err = _EPERM;
     if (mount->fs->unlink)
         err = mount->fs->unlink(mount, path);
+    if (err >= 0)
+        inotify_unlinked(mount, path, &target);
     mount_release(mount);
     return err;
 }
@@ -308,7 +333,14 @@ static int generic_renameat_unlocked(struct fd *src_at, const char *src_raw, str
     else if (mount->fs->rename == NULL)
         err = _EPERM;
     else
+    {
+        struct inotify_target moved, replaced;
+        inotify_target(mount, src, &moved);
+        inotify_target(mount, dst, &replaced);
         err = mount->fs->rename(mount, src, dst);
+        if (err >= 0)
+            inotify_renamed(mount, src, dst, &moved, &replaced);
+    }
     mount_release(mount);
     mount_release(dst_mount);
     return err;
@@ -330,6 +362,7 @@ int generic_symlinkat(const char *target, struct fd *at, const char *link_raw) {
     err = _EPERM;
     if (mount->fs->symlink)
         err = mount->fs->symlink(mount, target, link);
+    inotify_created(mount, link, err);
     mount_release(mount);
     return err;
 }
@@ -348,6 +381,7 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
     err = _EPERM;
     if (mount->fs->mknod)
         err = mount->fs->mknod(mount, path, mode, dev);
+    inotify_created(mount, path, err);
     mount_release(mount);
     return err;
 }
@@ -362,6 +396,11 @@ int generic_setattrat(struct fd *at, const char *path_raw, struct attr attr, boo
     err = mount->fs->stat(mount, path, &stat);
     if (err >= 0) err = setattr_check(&stat, &attr);
     if (err >= 0) err = mount->fs->setattr ? mount->fs->setattr(mount, path, attr) : _EPERM;
+    if (err >= 0 && inotify_active()) {
+        struct inotify_target target = {true, stat.inode, stat.mode, stat.nlink};
+        uint32_t event = attr.type == attr_size ? IN_MODIFY_ : IN_ATTRIB_;
+        inotify_path_event(mount, path, &target, event, event);
+    }
     mount_release(mount);
     return err;
 }
@@ -375,6 +414,11 @@ int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, st
     err = _EPERM;
     if (mount->fs->utime)
         err = mount->fs->utime(mount, path, atime, mtime, follow_links);
+    if (err >= 0 && inotify_active()) {
+        struct inotify_target target;
+        inotify_target(mount, path, &target);
+        inotify_path_event(mount, path, &target, IN_ATTRIB_, IN_ATTRIB_);
+    }
     mount_release(mount);
     return err;
 }
@@ -385,8 +429,11 @@ int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, st
 int generic_futime(struct fd *fd, struct timespec atime, struct timespec mtime) {
     if (fd->mount == NULL)
         return _EPERM; // pipes, sockets and other anonymous fds
-    if (fd->mount->fs->futime)
-        return fd->mount->fs->futime(fd, atime, mtime);
+    if (fd->mount->fs->futime) {
+        int err = fd->mount->fs->futime(fd, atime, mtime);
+        if (err >= 0) inotify_note_fd(fd, IN_ATTRIB_);
+        return err;
+    }
     if (fd->mount->fs->utime == NULL)
         return _EPERM;
     char path[MAX_PATH];
@@ -444,6 +491,7 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
     err = _EPERM;
     if (mount->fs->mkdir)
         err = mount->fs->mkdir(mount, path, mode);
+    inotify_created(mount, path, err);
     mount_release(mount);
     return err;
 }
@@ -462,8 +510,12 @@ static int generic_rmdirat_unlocked(struct fd *at, const char *path_raw) {
         return _EBUSY;
     struct mount *mount = find_mount_and_trim_path(path);
     err = _EPERM;
+    struct inotify_target target;
+    inotify_target(mount, path, &target);
     if (mount->fs->rmdir)
         err = mount->fs->rmdir(mount, path);
+    if (err >= 0)
+        inotify_unlinked(mount, path, &target);
     mount_release(mount);
     return err;
 }
