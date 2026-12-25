@@ -611,7 +611,7 @@ struct SystemResourcesView: View {
                 entitlementCard
                 if pendingRestart {
                     Label("Applies the next time LinuxRunner starts. Close it from the app switcher and open it again.", systemImage: "arrow.clockwise.circle.fill")
-                        .font(.footnote.weight(.medium)).foregroundStyle(.accentColor)
+                        .font(.footnote.weight(.medium)).foregroundColor(.accentColor)
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor.opacity(0.12)))
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
